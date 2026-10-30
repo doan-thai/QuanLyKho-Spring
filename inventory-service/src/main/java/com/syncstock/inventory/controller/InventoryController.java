@@ -18,7 +18,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
+import java.time.LocalDateTime;
+import org.springframework.format.annotation.DateTimeFormat;
 
 @RestController
 @RequestMapping("/api/inventory")
@@ -39,9 +40,12 @@ public class InventoryController {
     @GetMapping("/history")
     public ResponseEntity<PagedResult<StockTransactionResponse>> getHistory(
             @RequestParam(defaultValue = "1") int pageNumber,
-            @RequestParam(defaultValue = "200") int limit
+            @RequestParam(defaultValue = "200") int limit,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
+            @RequestParam(required = false) String type
     ) {
-        PagedResult<StockTransactionResponse> history = inventoryService.getTransactionHistory(pageNumber, limit);
+        PagedResult<StockTransactionResponse> history = inventoryService.getTransactionHistory(pageNumber, limit, from, to, type);
         return ResponseEntity.ok(history);
     }
 

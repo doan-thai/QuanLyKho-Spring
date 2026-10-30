@@ -362,4 +362,18 @@ class InventoryServiceTest {
         verify(productRepository).save(normalProduct);
         verify(stockTransactionRepository).save(any(StockTransaction.class));
     }
+
+    @Test
+    void filteredHistoryPassesBoundsToRepositoryBeforePagination() {
+        var from = LocalDateTime.of(2020, 1, 1, 0, 0);
+        var to = from.plusMonths(1);
+        var pageable = org.springframework.data.domain.PageRequest.of(1, 100);
+        when(stockTransactionRepository.findFilteredHistory(from, to, "IMPORT", pageable))
+                .thenReturn(new PageImpl<>(List.of(), pageable, 205));
+        var result = inventoryService.getTransactionHistory(2, 100, from, to, "IMPORT");
+        assertEquals(205, result.getTotalRecords());
+        assertEquals(3, result.getTotalPages());
+        verify(stockTransactionRepository).findFilteredHistory(from, to, "IMPORT", pageable);
+        verify(stockTransactionRepository, never()).findTransactionHistoryPage(any());
+    }
 }

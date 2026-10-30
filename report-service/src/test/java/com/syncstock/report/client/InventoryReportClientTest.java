@@ -122,5 +122,59 @@ class InventoryReportClientTest {
         assertEquals(1, history.size());
         assertEquals("Bàn phím cơ", history.get(0).getProductName());
     }
+
+    @Test void readsEveryStockPageAndForwardsIdentity() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer caller");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        var builder=restClientConfig.restClientBuilder();
+        var server=MockRestServiceServer.bindTo(builder).build();
+        var client=new InventoryReportClient(builder,"http://localhost:5002");
+        for(int page=1;page<=2;page++) {
+            int start=page==1?1:101, end=page==1?100:151;
+            var data=java.util.stream.IntStream.rangeClosed(start,end).mapToObj(id->StockReportItemDto.builder().id(id).build()).toList();
+            var response=PagedResult.<StockReportItemDto>builder().totalRecords(151).totalPages(2).pageNumber(page).data(data).build();
+            server.expect(requestTo("http://localhost:5002/api/inventory/stock"+(page==1?"":"?pageNumber=2")))
+                .andExpect(header(HttpHeaders.AUTHORIZATION,"Bearer caller"))
+                .andRespond(withSuccess(objectMapper.writeValueAsString(response),MediaType.APPLICATION_JSON));
+        }
+        assertEquals(151,client.getStock().size()); server.verify();
+    }
+    @Test void filteredHistoryReadsAllPagesWithCallerCookie() throws Exception {
+        var request=new MockHttpServletRequest();
+        request.setCookies(new jakarta.servlet.http.Cookie(com.syncstock.common.security.SecurityConstants.COOKIE_NAME,"cookie-token"));
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        var builder=restClientConfig.restClientBuilder();var server=MockRestServiceServer.bindTo(builder).build();
+        var client=new InventoryReportClient(builder,"http://localhost:5002");
+        var from=LocalDateTime.of(2020,1,1,0,0);
+        for(int page=1;page<=6;page++) {
+            int start=(page-1)*200+1;
+            var data=java.util.stream.IntStream.range(start,start+200).mapToObj(id->TransactionReportItemDto.builder().id(id).build()).toList();
+            var response=PagedResult.<TransactionReportItemDto>builder().totalRecords(1200).totalPages(6).pageNumber(page).data(data).build();
+            final int expected=page;
+            server.expect(r->{
+                var uri=org.springframework.web.util.UriComponentsBuilder.fromUri(r.getURI()).build();
+                assertEquals("2020-01-01T00:00",uri.getQueryParams().getFirst("from"));
+                assertEquals("EXPORT",uri.getQueryParams().getFirst("type"));
+                assertEquals(expected==1?null:String.valueOf(expected),uri.getQueryParams().getFirst("pageNumber"));
+            }).andExpect(header(HttpHeaders.AUTHORIZATION,"Bearer cookie-token"))
+              .andRespond(withSuccess(objectMapper.writeValueAsString(response),MediaType.APPLICATION_JSON));
+        }
+        assertEquals(1200,client.getFilteredHistory(from,null,"EXPORT").size());server.verify();
+    }
+
+    @Test void laterPageForbiddenFailsWholeReport() throws Exception {
+        var builder=restClientConfig.restClientBuilder();var server=MockRestServiceServer.bindTo(builder).build();
+        var client=new InventoryReportClient(builder,"http://localhost:5002");
+        var response=PagedResult.<StockReportItemDto>builder().totalPages(2).data(List.of(StockReportItemDto.builder().id(1).build())).build();
+        server.expect(requestTo("http://localhost:5002/api/inventory/stock"))
+            .andExpect(header(HttpHeaders.AUTHORIZATION,"Bearer caller"))
+            .andRespond(withSuccess(objectMapper.writeValueAsString(response),MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://localhost:5002/api/inventory/stock?pageNumber=2"))
+            .andExpect(header(HttpHeaders.AUTHORIZATION,"Bearer caller"))
+            .andRespond(org.springframework.test.web.client.response.MockRestResponseCreators.withStatus(org.springframework.http.HttpStatus.FORBIDDEN));
+        var ex=assertThrows(org.springframework.web.server.ResponseStatusException.class,()->client.getStock("caller"));
+        assertEquals(403,ex.getStatusCode().value());server.verify();
+    }
 }
 

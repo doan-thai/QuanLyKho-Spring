@@ -62,31 +62,26 @@ public class ReportService {
 
     public List<TransactionReportItemDto> getTransactions(String from, String to, String type, int limit) {
         int safeLimit = Math.clamp(limit, 1, 5000);
-        List<TransactionReportItemDto> rawHistory = inventoryReportClient.getHistory(safeLimit);
+        return getAllTransactions(from, to, type).stream().limit(safeLimit).toList();
+    }
 
-        LocalDateTime fromDate = parseFromDate(from);
-        LocalDateTime toDate = parseToDate(to);
-
-        return rawHistory.stream()
-                .filter(tx -> isWithinDateRange(tx.getDate(), fromDate, toDate))
-                .filter(tx -> matchesTransactionType(tx.getType(), type))
-                .toList();
+    private List<TransactionReportItemDto> getAllTransactions(String from, String to, String type) {
+        String normalized = type == null || type.isBlank() || "ALL".equalsIgnoreCase(type.trim())
+                ? null : type.trim().toUpperCase(java.util.Locale.ROOT);
+        if (normalized != null) {
+            if (isImportType(normalized)) normalized = "IMPORT";
+            else if (isExportType(normalized)) normalized = "EXPORT";
+        }
+        return inventoryReportClient.getFilteredHistory(parseFromDate(from), parseToDate(to), normalized);
     }
 
     public BusinessReportResponse getBusinessReport(String from, String to, int top) {
         return getBusinessReport(from, to, top, 1000);
     }
 
+    // Keep the legacy limit parameter for compatibility; totals always cover the full period.
     public BusinessReportResponse getBusinessReport(String from, String to, int top, int limit) {
-        int safeLimit = Math.clamp(limit, 1, 1000);
-        List<TransactionReportItemDto> allTransactions = inventoryReportClient.getHistory(safeLimit);
-
-        LocalDateTime fromDate = parseFromDate(from);
-        LocalDateTime toDate = parseToDate(to);
-
-        List<TransactionReportItemDto> filtered = allTransactions.stream()
-                .filter(tx -> isWithinDateRange(tx.getDate(), fromDate, toDate))
-                .toList();
+        List<TransactionReportItemDto> filtered = getAllTransactions(from, to, null);
 
         BigDecimal totalRevenue = BigDecimal.ZERO;
         BigDecimal totalCost = BigDecimal.ZERO;
@@ -190,7 +185,7 @@ public class ReportService {
                 String[] headers = {"Mã GD", "Mã SP", "Tên sản phẩm", "Loại", "Số lượng", "Đơn giá", "Thành tiền", "Thời gian", "Ghi chú"};
                 createHeaderRow(sheet, headers, headerStyle);
 
-                List<TransactionReportItemDto> transactions = getTransactions(from, to, isInward ? "IMPORT" : "EXPORT", 5000);
+                List<TransactionReportItemDto> transactions = getAllTransactions(from, to, isInward ? "IMPORT" : "EXPORT");
                 int rowIdx = 1;
                 for (TransactionReportItemDto tx : transactions) {
                     Row row = sheet.createRow(rowIdx++);
@@ -234,7 +229,7 @@ public class ReportService {
         } else {
             boolean isInward = "inward".equals(reportType);
             sb.append("TransactionId,ProductId,ProductName,Type,Quantity,UnitPrice,TotalAmount,Date,Note\n");
-            List<TransactionReportItemDto> transactions = getTransactions(from, to, isInward ? "IMPORT" : "EXPORT", 5000);
+            List<TransactionReportItemDto> transactions = getAllTransactions(from, to, isInward ? "IMPORT" : "EXPORT");
             for (TransactionReportItemDto tx : transactions) {
                 sb.append(csvEscape(tx.getId())).append(",")
                         .append(csvEscape(tx.getProductId())).append(",")

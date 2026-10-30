@@ -93,10 +93,18 @@ public class InventoryService {
 
     @Transactional(readOnly = true)
     public PagedResult<StockTransactionResponse> getTransactionHistory(int pageNumber, int pageSize) {
+        return getTransactionHistory(pageNumber, pageSize, null, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public PagedResult<StockTransactionResponse> getTransactionHistory(int pageNumber, int pageSize,
+            LocalDateTime from, LocalDateTime to, String type) {
         int safePage = Math.max(1, pageNumber);
         int safeLimit = Math.clamp(pageSize, 1, 1000);
         Pageable pageable = PageRequest.of(safePage - 1, safeLimit);
-        Page<StockTransactionResponse> page = stockTransactionRepository.findTransactionHistoryPage(pageable);
+        Page<StockTransactionResponse> page = from == null && to == null && type == null
+                ? stockTransactionRepository.findTransactionHistoryPage(pageable)
+                : stockTransactionRepository.findFilteredHistory(from, to, type, pageable);
 
         return PagedResult.<StockTransactionResponse>builder()
                 .totalRecords(page.getTotalElements())
