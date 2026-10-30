@@ -20,6 +20,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import com.syncstock.inventory.dto.PagedResult;
@@ -29,12 +30,17 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.function.Function;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 
@@ -49,6 +55,7 @@ public class InventoryService {
     private final StockTransactionRepository stockTransactionRepository;
     private final RabbitTemplate rabbitTemplate;
     private final ApplicationEventPublisher eventPublisher;
+    private final PlatformTransactionManager transactionManager;
 
     @Transactional(readOnly = true)
     public PagedResult<StockItemResponse> getStockOverview(int pageNumber, int pageSize) {
@@ -105,15 +112,14 @@ public class InventoryService {
         return getTransactionHistory(1, limit);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public ReceiptResponse importStock(ImportRequest request) {
+        return createReceipt(request.getCode(), "PN", "uk_import_receipts_code",
+                code -> importStockInTransaction(request, code));
+    }
+
+    private ReceiptResponse importStockInTransaction(ImportRequest request, String ticketCode) {
         if (request.getItems() == null || request.getItems().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Danh sách sản phẩm nhập kho không được để trống");
-        }
-
-        String ticketCode = request.getCode();
-        if (ticketCode == null || ticketCode.isBlank()) {
-            ticketCode = generateReceiptCode("PN");
         }
 
         ImportReceipt receipt = ImportReceipt.builder()
@@ -187,8 +193,12 @@ public class InventoryService {
                 .build();
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public ReceiptResponse exportStock(ExportRequest request) {
+        return createReceipt(request.getCode(), "PX", "uk_export_receipts_code",
+                code -> exportStockInTransaction(request, code));
+    }
+
+    private ReceiptResponse exportStockInTransaction(ExportRequest request, String ticketCode) {
         if (request.getItems() == null || request.getItems().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Danh sách sản phẩm xuất kho không được để trống");
         }
@@ -196,11 +206,6 @@ public class InventoryService {
         String exportReason = (request.getReason() != null && !request.getReason().isBlank())
                 ? request.getReason().trim()
                 : (request.getNote() != null ? request.getNote().trim() : "");
-
-        String ticketCode = request.getCode();
-        if (ticketCode == null || ticketCode.isBlank()) {
-            ticketCode = generateReceiptCode("PX");
-        }
 
         ExportReceipt receipt = ExportReceipt.builder()
                 .code(ticketCode.trim())
@@ -270,7 +275,49 @@ public class InventoryService {
         }
     }
 
-    private String generateReceiptCode(String prefix) {
+    private ReceiptResponse createReceipt(String suppliedCode, String prefix, String constraint,
+                                          Function<String, ReceiptResponse> work) {
+        boolean generated = suppliedCode == null || suppliedCode.isBlank();
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        transaction.setPropagationBehavior(generated ? TransactionDefinition.PROPAGATION_REQUIRES_NEW
+                : TransactionDefinition.PROPAGATION_REQUIRED);
+        for (int attempt = 0; attempt <= 3; attempt++) {
+            String code = generated ? generateReceiptCode(prefix) : suppliedCode.trim();
+            try {
+                return transaction.execute(status -> work.apply(code));
+            } catch (DataIntegrityViolationException ex) {
+                if (!isReceiptCodeCollision(ex, constraint)) {
+                    throw ex;
+                }
+                // Generated codes use a new transaction; execute() finishes rollback before retrying.
+                if (!generated) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "Mã phiếu đã tồn tại. Vui lòng chọn mã khác.");
+                }
+                if (attempt == 3) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "Không thể tạo mã phiếu duy nhất sau 3 lần thử lại. Vui lòng thử lại.");
+                }
+            }
+        }
+        throw new IllegalStateException("Receipt retry loop exhausted");
+    }
+
+    private boolean isReceiptCodeCollision(Throwable error, String constraint) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException violation
+                    && violation.getConstraintName() != null) {
+                String name = violation.getConstraintName().replace("`", "");
+                if (name.equalsIgnoreCase(constraint)
+                        || name.toLowerCase(java.util.Locale.ROOT).endsWith("." + constraint)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    String generateReceiptCode(String prefix) {
         String timestamp = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").format(LocalDateTime.now());
         int randomPart = ThreadLocalRandom.current().nextInt(100, 1000);
         return prefix + "-" + timestamp + "-" + randomPart;

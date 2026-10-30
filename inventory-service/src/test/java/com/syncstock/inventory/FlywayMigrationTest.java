@@ -33,7 +33,7 @@ class FlywayMigrationTest {
         flyway.clean();
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(1, result.migrationsExecuted);
+        assertEquals(2, result.migrationsExecuted);
 
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement()) {
@@ -46,17 +46,22 @@ class FlywayMigrationTest {
     }
 
     @Test
-    @DisplayName("Flyway baselineOnMigrate skips V1 if schema already exists")
+    @DisplayName("Flyway baselines the full legacy schema at V1 and applies V2 without losing data")
     void testFlywayBaselineOnMigrateExistingDb() throws Exception {
         JdbcDataSource ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:inventory_baseline_test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
         ds.setUser("sa");
         ds.setPassword("");
 
-        // Simulate existing pre-Flyway tables
+        // Simulate the complete pre-Flyway V1 schema, with preserved legacy data.
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement()) {
-            stmt.execute("CREATE TABLE categories (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(100) NOT NULL)");
+            try (var source = getClass().getResourceAsStream("/db/migration/V1__baseline.sql")) {
+                String baseline = new String(source.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                for (String sql : baseline.split(";")) {
+                    if (!sql.isBlank()) stmt.execute(sql);
+                }
+            }
             stmt.execute("INSERT INTO categories (name) VALUES ('Điện tử')");
         }
 
@@ -69,7 +74,7 @@ class FlywayMigrationTest {
 
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(0, result.migrationsExecuted);
+        assertEquals(1, result.migrationsExecuted);
 
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement();
