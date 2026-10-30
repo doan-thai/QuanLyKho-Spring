@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class FlywayMigrationTest {
 
     @Test
-    @DisplayName("Flyway executes V1__baseline.sql on clean schema and creates users table")
+    @DisplayName("Flyway executes V1 and V2 on clean schema")
     void testFlywayMigrationCleanDb() throws Exception {
         JdbcDataSource ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:auth_flyway_test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
@@ -33,18 +33,24 @@ class FlywayMigrationTest {
         flyway.clean();
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(1, result.migrationsExecuted);
+        assertEquals(2, result.migrationsExecuted);
 
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM users")) {
+            try (Statement lockStatement = conn.createStatement();
+                 ResultSet lock = lockStatement.executeQuery("SELECT id FROM admin_bootstrap_lock")) {
+                assertTrue(lock.next());
+                assertEquals(1, lock.getInt(1));
+                assertFalse(lock.next());
+            }
             assertTrue(rs.next());
             assertEquals(0, rs.getInt(1));
         }
     }
 
     @Test
-    @DisplayName("Flyway baselineOnMigrate skips V1 if schema already exists")
+    @DisplayName("Flyway baselineOnMigrate skips V1 and applies V2 to existing schema")
     void testFlywayBaselineOnMigrateExistingDb() throws Exception {
         JdbcDataSource ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:auth_baseline_test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
@@ -67,13 +73,19 @@ class FlywayMigrationTest {
 
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        // V1 should not be executed because baseline is set to 1
-        assertEquals(0, result.migrationsExecuted);
+        // V1 is baselined; V2 must still install the bootstrap lock.
+        assertEquals(1, result.migrationsExecuted);
 
         // Data should still be preserved
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM users")) {
+            try (Statement lockStatement = conn.createStatement();
+                 ResultSet lock = lockStatement.executeQuery("SELECT id FROM admin_bootstrap_lock")) {
+                assertTrue(lock.next());
+                assertEquals(1, lock.getInt(1));
+                assertFalse(lock.next());
+            }
             assertTrue(rs.next());
             assertEquals(1, rs.getInt(1));
         }

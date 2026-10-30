@@ -13,6 +13,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
@@ -33,8 +34,8 @@ public class AuthService {
     /** Thời gian tự động reset bộ đếm thất bại (15 phút). */
     static final long FAILED_LOGIN_RESET_MINUTES = 15;
 
-    /** Khóa đồng bộ ngăn chặn Race Condition khi tạo Admin đầu tiên. */
-    private final Object adminRegistrationLock = new Object();
+    /** Shared bootstrap lock, retained by the database until transaction completion. */
+    private final JdbcTemplate jdbcTemplate;
 
     /**
      * Bounded cache lưu trạng thái đăng nhập thất bại theo username.
@@ -58,48 +59,48 @@ public class AuthService {
 
     @Transactional
     public RegisterResponse register(RegisterRequest request) {
-        synchronized (adminRegistrationLock) {
-            String username = request.getUsername().trim();
+        // Database lock is retained through commit/rollback, across service instances.
+        jdbcTemplate.queryForObject("SELECT id FROM admin_bootstrap_lock WHERE id = 1 FOR UPDATE", Integer.class);
+        String username = request.getUsername().trim();
 
-            if (userRepository.existsByUsername(username)) {
-                throw new AppException(HttpStatus.BAD_REQUEST, "Tên đăng nhập đã tồn tại.");
-            }
-
-            boolean hasAdmin = userRepository.existsByRole(SecurityConstants.ROLE_ADMIN);
-            String role;
-
-            if (!hasAdmin) {
-                role = SecurityConstants.ROLE_ADMIN;
-                log.info("Chưa có Admin nào trong hệ thống. Đăng ký tài khoản '{}' với quyền Admin.", username);
-            } else {
-                if (request.getRole() != null && !request.getRole().isBlank()
-                        && !SecurityConstants.ROLE_THUKHO.equalsIgnoreCase(request.getRole().trim())) {
-                    throw new AppException(HttpStatus.BAD_REQUEST,
-                            "Hệ thống đã có Admin, chỉ cho phép tự đăng ký tài khoản với vai trò ThuKho.");
-                }
-                role = SecurityConstants.ROLE_THUKHO;
-            }
-
-            String passwordHash = passwordEncoder.encode(request.getPassword().trim());
-
-            User user = User.builder()
-                    .username(username)
-                    .passwordHash(passwordHash)
-                    .role(role)
-                    .isActive(true)
-                    .build();
-
-            user = userRepository.save(user);
-
-            UserResponse userResponse = new UserResponse(
-                    user.getId(),
-                    user.getUsername(),
-                    user.getRole(),
-                    user.getIsActive()
-            );
-
-            return new RegisterResponse("Đăng ký thành công", userResponse);
+        if (userRepository.existsByUsername(username)) {
+            throw new AppException(HttpStatus.BAD_REQUEST, "Tên đăng nhập đã tồn tại.");
         }
+
+        boolean hasAdmin = userRepository.existsByRole(SecurityConstants.ROLE_ADMIN);
+        String role;
+
+        if (!hasAdmin) {
+            role = SecurityConstants.ROLE_ADMIN;
+            log.info("Chưa có Admin nào trong hệ thống. Đăng ký tài khoản '{}' với quyền Admin.", username);
+        } else {
+            if (request.getRole() != null && !request.getRole().isBlank()
+                    && !SecurityConstants.ROLE_THUKHO.equalsIgnoreCase(request.getRole().trim())) {
+                throw new AppException(HttpStatus.BAD_REQUEST,
+                        "Hệ thống đã có Admin, chỉ cho phép tự đăng ký tài khoản với vai trò ThuKho.");
+            }
+            role = SecurityConstants.ROLE_THUKHO;
+        }
+
+        String passwordHash = passwordEncoder.encode(request.getPassword().trim());
+
+        User user = User.builder()
+                .username(username)
+                .passwordHash(passwordHash)
+                .role(role)
+                .isActive(true)
+                .build();
+
+        user = userRepository.save(user);
+
+        UserResponse userResponse = new UserResponse(
+                user.getId(),
+                user.getUsername(),
+                user.getRole(),
+                user.getIsActive()
+        );
+
+        return new RegisterResponse("Đăng ký thành công", userResponse);
     }
 
     public ResponseEntity<?> login(LoginRequest request, HttpServletRequest httpRequest, HttpServletResponse httpResponse) {

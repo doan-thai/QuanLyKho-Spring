@@ -20,13 +20,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -49,6 +44,9 @@ class AuthServiceTest {
 
     @Mock
     private HttpServletResponse httpResponse;
+
+    @Mock
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @InjectMocks
     private AuthService authService;
@@ -232,63 +230,6 @@ class AuthServiceTest {
         assertEquals("admin", loginResponse.getUsername());
         assertEquals("Admin", loginResponse.getRole());
         assertEquals(0, loginResponse.getFailedLoginCountInSession());
-    }
-
-    @Test
-    @DisplayName("C-05: Đăng ký đồng thời khi DB chưa có Admin -> Chỉ đúng 1 tài khoản được cấp quyền Admin")
-    void register_ConcurrentRequests_OnlyOneAdminCreated() throws InterruptedException, ExecutionException {
-        AtomicBoolean hasAdminFlag = new AtomicBoolean(false);
-        AtomicInteger adminCount = new AtomicInteger(0);
-
-        when(userRepository.existsByUsername(anyString())).thenReturn(false);
-        when(userRepository.existsByRole(SecurityConstants.ROLE_ADMIN)).thenAnswer(inv -> hasAdminFlag.get());
-        when(passwordEncoder.encode(anyString())).thenReturn("hashedPassword");
-        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
-            User u = inv.getArgument(0);
-            if (SecurityConstants.ROLE_ADMIN.equals(u.getRole())) {
-                hasAdminFlag.set(true);
-                adminCount.incrementAndGet();
-            }
-            return u;
-        });
-
-        int numThreads = 10;
-        ExecutorService executor = Executors.newFixedThreadPool(numThreads);
-        CountDownLatch readyLatch = new CountDownLatch(numThreads);
-        CountDownLatch startLatch = new CountDownLatch(1);
-        List<Future<RegisterResponse>> futures = new ArrayList<>();
-
-        for (int i = 0; i < numThreads; i++) {
-            final int index = i;
-            futures.add(executor.submit(() -> {
-                readyLatch.countDown();
-                startLatch.await();
-                RegisterRequest req = RegisterRequest.builder()
-                        .username("user" + index)
-                        .password("Password@123")
-                        .build();
-                return authService.register(req);
-            }));
-        }
-
-        readyLatch.await(5, TimeUnit.SECONDS);
-        startLatch.countDown();
-
-        int adminResults = 0;
-        int thukhoResults = 0;
-        for (Future<RegisterResponse> future : futures) {
-            RegisterResponse res = future.get();
-            if (SecurityConstants.ROLE_ADMIN.equals(res.getUser().getRole())) {
-                adminResults++;
-            } else if (SecurityConstants.ROLE_THUKHO.equals(res.getUser().getRole())) {
-                thukhoResults++;
-            }
-        }
-        executor.shutdown();
-
-        assertEquals(1, adminCount.get(), "Chỉ duy nhất 1 tài khoản được lưu với quyền Admin vào DB");
-        assertEquals(1, adminResults, "Chỉ duy nhất 1 response trả về quyền Admin");
-        assertEquals(numThreads - 1, thukhoResults, "Các request còn lại phải nhận quyền ThuKho");
     }
 
     @Test

@@ -6,6 +6,7 @@ import com.syncstock.common.security.SecurityConstants;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -19,6 +20,7 @@ import java.util.Base64;
 @RequiredArgsConstructor
 public class DataSeeder implements CommandLineRunner {
 
+    private final JdbcTemplate jdbcTemplate;
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
 
@@ -33,7 +35,9 @@ public class DataSeeder implements CommandLineRunner {
     }
 
     private void seedDefaultAdmin() {
-        if (!userRepository.existsByUsername("admin")) {
+        // Acquire before any consistent read, using the same row as registration.
+        jdbcTemplate.queryForObject("SELECT id FROM admin_bootstrap_lock WHERE id = 1 FOR UPDATE", Integer.class);
+        if (!userRepository.existsByUsername("admin") && !userRepository.existsByRole(SecurityConstants.ROLE_ADMIN)) {
             String password = resolveAdminPassword();
             User admin = User.builder()
                     .username("admin")
