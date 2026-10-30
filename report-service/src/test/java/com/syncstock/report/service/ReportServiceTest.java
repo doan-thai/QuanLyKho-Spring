@@ -11,6 +11,44 @@ import java.util.stream.IntStream;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 class ReportServiceTest {
+ @Test void businessMetricsMeasureImportAndExportValuesRatherThanProfit() {
+  var client = mock(InventoryReportClient.class);
+  var service = new ReportService(client);
+  var imported = TransactionReportItemDto.builder().productId(1).type("IMPORT")
+   .quantity(100).unitPrice(new BigDecimal("10000")).build();
+  var exported = TransactionReportItemDto.builder().productId(1).productName("P").type("EXPORT")
+   .quantity(10).unitPrice(new BigDecimal("15000")).build();
+  when(client.getFilteredHistory(null, null, null)).thenReturn(java.util.List.of(imported, exported));
+
+  var report = service.getBusinessReport(null, null, 10);
+
+  assertEquals(0, new BigDecimal("1000000").compareTo(report.getTotalCost()));
+  assertEquals(0, new BigDecimal("150000").compareTo(report.getTotalRevenue()));
+  assertEquals(0, new BigDecimal("-850000").compareTo(report.getGrossProfit()));
+  assertEquals(1, report.getTotalImportCount());
+  assertEquals(1, report.getTotalExportCount());
+  assertEquals(100, report.getTotalQuantityImported());
+  assertEquals(10, report.getTotalQuantityExported());
+ }
+
+ @Test void countsMeasureRowsAndTopIncludesNonSaleExports() {
+  var client = mock(InventoryReportClient.class);
+  var service = new ReportService(client);
+  var first = TransactionReportItemDto.builder().productId(1).productName("P").type("EXPORT")
+   .quantity(2).unitPrice(BigDecimal.TEN).note("Xuất theo phiếu 1 - Hủy hàng").build();
+  var second = TransactionReportItemDto.builder().productId(1).productName("P").type("EXPORT")
+   .quantity(3).totalAmount(new BigDecimal("45")).note("Xuất theo phiếu 1 - Hủy hàng").build();
+  when(client.getFilteredHistory(null, null, null)).thenReturn(java.util.List.of(first, second));
+
+  var report = service.getBusinessReport(null, null, 10);
+
+  assertEquals(2, report.getTotalExportCount());
+  assertEquals(5, report.getTotalQuantityExported());
+  assertEquals(0, new BigDecimal("65").compareTo(report.getTotalRevenue()));
+  assertEquals(0, new BigDecimal("65").compareTo(report.getGrossProfit()));
+  assertEquals(1, report.getTopSellingProducts().size());
+  assertEquals(5, report.getTopSellingProducts().getFirst().getQuantitySold());
+ }
  @Test void totalsAndExportsUseCompleteDataRegardlessOfDisplayLimit() throws Exception {
   var client=mock(InventoryReportClient.class); var service=new ReportService(client);
   var date=LocalDateTime.of(2020,1,15,12,0);

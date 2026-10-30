@@ -114,7 +114,7 @@ class ReportControllerTest {
     }
 
     @Test
-    @DisplayName("GET /api/report/business - Quyền Admin thành công tính doanh thu, chi phí, lợi nhuận gộp")
+    @DisplayName("GET /api/report/business - Giá trị xuất, nhập và chênh lệch giữ tên JSON hiện tại")
     void getBusinessReport_Admin_Returns200() throws Exception {
         BusinessReportResponse mockResponse = BusinessReportResponse.builder()
                 .from("2026-04-01")
@@ -143,6 +143,8 @@ class ReportControllerTest {
                 .andExpect(jsonPath("$.totalRevenue").value(20000000.00))
                 .andExpect(jsonPath("$.totalCost").value(12000000.00))
                 .andExpect(jsonPath("$.grossProfit").value(8000000.00))
+                .andExpect(jsonPath("$.totalImportCount").value(5))
+                .andExpect(jsonPath("$.totalExportCount").value(10))
                 .andExpect(jsonPath("$.topSellingProducts.length()").value(1));
     }
 

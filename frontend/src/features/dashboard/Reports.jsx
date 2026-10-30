@@ -27,10 +27,21 @@ export default function Reports() {
   const [activeLogType, setActiveLogType] = useState('ALL');
 
   const reportTypes = [
-    { id: 'inventory', title: 'Báo cáo tồn kho tổng thể', desc: 'Chi tiết số lượng, giá trị vốn và vị trí.', icon: 'inventory_2' },
-    { id: 'inward', title: 'Báo cáo nhập kho định kỳ', desc: 'Thống kê tất cả các phiếu nhập hàng.', icon: 'input' },
-    { id: 'outward', title: 'Phân tích lưu lượng xuất kho', desc: 'Theo dõi mặt hàng xuất đi và dự báo.', icon: 'output' },
+    { id: 'inventory', title: 'Báo cáo tồn kho tổng thể', desc: 'Chi tiết số lượng tồn và cảnh báo thiếu hàng.', icon: 'inventory_2' },
+    { id: 'inward', title: 'Báo cáo nhập kho định kỳ', desc: 'Chi tiết các dòng hàng nhập trong kỳ.', icon: 'input' },
+    { id: 'outward', title: 'Phân tích lưu lượng xuất kho', desc: 'Chi tiết các dòng hàng xuất trong kỳ.', icon: 'output' },
   ];
+
+  const { data: business, isPending: businessPending, isError: businessError } = useQuery({
+    queryKey: ['report-business', dateRange.from, dateRange.to],
+    queryFn: async () => {
+      const response = await reportService.getBusinessReport({ ...dateRange, top: 5 });
+      return response.data;
+    }
+  });
+  const formatValue = (value) => new Intl.NumberFormat('vi-VN', {
+    style: 'currency', currency: 'VND', maximumFractionDigits: 2
+  }).format(value);
 
   const { data: transactions = [], isLoading } = useQuery({
     queryKey: ['report-transactions', dateRange.from, dateRange.to],
@@ -155,6 +166,30 @@ export default function Reports() {
           <RefreshCw size={18} /> LÀM MỚI
         </button>
       </div>
+
+      <section className="bg-white p-6 rounded-3xl border border-slate-200 mb-8" aria-label="Giá trị nhập xuất trong kỳ">
+        <h3 className="text-xl font-bold mb-2">Giá trị nhập/xuất trong kỳ</h3>
+        <p className="text-sm text-slate-500 mb-4">Chênh lệch giá trị xuất − nhập không phải lợi nhuận. Xuất kho không mặc định là bán hàng. Số dòng không phải số phiếu.</p>
+        {businessPending ? <p role="status">Đang tải tổng hợp...</p> : businessError ? (
+          <p role="alert">Không thể tải tổng hợp nhập/xuất. Vui lòng thử lại.</p>
+        ) : business && <>
+          <dl className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {[
+              ['Giá trị nhập', formatValue(business.totalCost)],
+              ['Giá trị xuất', formatValue(business.totalRevenue)],
+              ['Chênh lệch xuất − nhập', formatValue(business.grossProfit)],
+              ['Số dòng nhập', business.totalImportCount],
+              ['Số dòng xuất', business.totalExportCount],
+            ].map(([label, value]) => <div key={label}><dt className="text-sm text-slate-500">{label}</dt><dd className="font-bold text-lg">{value}</dd></div>)}
+          </dl>
+          <h4 className="font-bold mt-6 mb-2">Mặt hàng xuất nhiều</h4>
+          {business.topSellingProducts.length === 0 ? <p>Không có dòng xuất trong kỳ.</p> : (
+            <ul className="space-y-2">{business.topSellingProducts.map((item) => (
+              <li key={item.productId}>{item.productName}: {item.quantitySold} — Giá trị xuất: {formatValue(item.totalRevenue)}</li>
+            ))}</ul>
+          )}
+        </>}
+      </section>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {reportTypes.map((report, index) => (
