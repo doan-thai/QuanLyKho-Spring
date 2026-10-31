@@ -1,12 +1,13 @@
 import { warehouseNow, warehouseDate, receiptPrintDate } from '../../lib/warehouseTime';
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import Modal from "../../components/ui/Modal";
 import AddStockOutItemForm from "./AddStockOutItemForm";
-import { stockService } from "../../services/stockService";
+import useAuthStore from '../../lib/authStore';
+import { stockService, pendingReceipt } from "../../services/stockService";
 import { productService } from "../../services/productService";
 import PrintTicketModal from "./PrintTicketModal";
 
@@ -22,7 +23,10 @@ const getTodayDateString = () => warehouseDate(warehouseNow());
 
 export default function StockOut() {
     const queryClient = useQueryClient();
-    const DRAFT_KEY = "stock-out-draft-v1";
+    const account = useAuthStore(state => state.username);
+    const DRAFT_KEY = `stock-out-draft-v1:${account}`;
+    const submitting = useRef(false);
+    const draftId = useRef(crypto.randomUUID());
 
     const [items, setItems] = useState([]);
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -38,6 +42,7 @@ export default function StockOut() {
 
         try {
             const draft = JSON.parse(rawDraft);
+            draftId.current = draft.draftId || draftId.current;
             setItems(Array.isArray(draft.items) ? draft.items : []);
             setCustomer(draft.customer || "");
             setExportDate(getTodayDateString());
@@ -51,17 +56,28 @@ export default function StockOut() {
 
     // Đã gộp và chỉ giữ 1 bản duy nhất ở đây
     const handleSaveDraft = () => {
-        const draft = { items, customer, exportDate, note, ticketCode };
+        if (pendingReceipt('export', draftId.current)) {
+            toast.warning("Bản nháp đã gửi được giữ nguyên để thử lại.");
+            return;
+        }
+        const draft = { draftId: draftId.current, items, customer, exportDate, note, ticketCode };
         localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
         toast.success("Đã lưu bản nháp phiếu xuất");
     };
 
     const handleCancelDraft = () => {
+        if (submitting.current) {
+            toast.warning("Phiếu đang gửi. Vui lòng chờ kết quả.");
+            return;
+        }
         const accepted = window.confirm(
-            "Bạn có chắc muốn hủy thao tác và xóa bản nháp hiện tại?",
+            pendingReceipt('export', draftId.current)
+                ? "Phiếu có thể đã được tạo. Bạn đã đối chiếu lịch sử và muốn bỏ bản nháp này? Thao tác này không hủy phiếu đã lưu."
+                : "Bạn có chắc muốn hủy thao tác và xóa bản nháp hiện tại?",
         );
         if (!accepted) return;
 
+        draftId.current = crypto.randomUUID();
         setItems([]);
         setCustomer("");
         setExportDate(getTodayDateString());
@@ -142,38 +158,55 @@ export default function StockOut() {
     );
 
     const createTicketMutation = useMutation({
-        mutationFn: (newTicket) => stockService.createOutwardTicket(newTicket),
+        mutationFn: (newTicket) => stockService.createOutwardTicket(newTicket, draftId.current),
         onSuccess: (response, variables) => {
+            const completedDraftId = draftId.current;
             toast.success("Lưu phiếu xuất kho thành công");
 
             setPrintData({
                 code: variables?.code || ticketCode,
                 date: receiptPrintDate(response),
                 partnerName: customer,
-                note,
-                items: [...items], // copy danh sách sản phẩm
+                note: variables.note,
+                items: variables.items.map(item => ({ ...items.find(row => row.productId === item.productId), ...item, importPrice: item.price, exportPrice: item.price })), // copy danh sách sản phẩm
             });
 
+            draftId.current = crypto.randomUUID();
             setItems([]);
             setCustomer("");
             setExportDate(getTodayDateString());
             setNote("");
             setTicketCode(generateTicketCode("PX"));
-            localStorage.removeItem(DRAFT_KEY);
+            const savedDraft = localStorage.getItem(DRAFT_KEY);
+            if (savedDraft && JSON.parse(savedDraft).draftId === completedDraftId) localStorage.removeItem(DRAFT_KEY);
             queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
             queryClient.invalidateQueries({ queryKey: ["stock-history"] });
             queryClient.invalidateQueries({ queryKey: ["products"] });
         },
+        onSettled: () => { submitting.current = false; },
         onError: (error) => {
             const message =
                 error?.response?.data?.message ||
                 error?.response?.data ||
+                error?.message ||
                 "Có lỗi xảy ra khi lưu phiếu xuất";
             toast.error(String(message));
         },
     });
 
     const handleSubmit = () => {
+        if (submitting.current || createTicketMutation.isPending) return;
+        const pending = pendingReceipt('export', draftId.current);
+        if (pending) {
+            setTicketCode(pending.code);
+            setNote(pending.note || "");
+            setItems(pending.items.map((item, index) => ({ ...items.find(row => row.productId === item.productId), ...item, tempId: index, exportPrice: item.price || 0 })));
+
+            submitting.current = true;
+            createTicketMutation.mutate(pending);
+            return;
+        }
+
         if (items.length === 0) {
             toast.warning("Phiếu xuất cần ít nhất một sản phẩm");
             return;
@@ -191,6 +224,14 @@ export default function StockOut() {
         }));
 
         // Gọi mutation 1 lần duy nhất với đầy đủ dữ liệu
+        try {
+            localStorage.setItem(DRAFT_KEY, JSON.stringify({ draftId: draftId.current, items, customer, exportDate, note, ticketCode: codeForSubmit }));
+
+        } catch {
+            toast.error("Không thể lưu bản nháp; chưa gửi phiếu.");
+            return;
+        }
+        submitting.current = true;
         createTicketMutation.mutate({
             code: codeForSubmit,
             note,
@@ -210,7 +251,7 @@ export default function StockOut() {
                 </p>
             </div>
 
-            <div className="grid grid-cols-12 gap-8">
+            <fieldset disabled={createTicketMutation.isPending} className="grid grid-cols-12 gap-8">
                 <div className="col-span-12 lg:col-span-4 flex flex-col gap-6">
                     <section className="bg-surface-container-lowest p-8 rounded-xl shadow-sm border border-outline-variant/10 relative overflow-hidden">
                         <div className="absolute top-0 left-0 w-1.5 h-full bg-primary"></div>
@@ -480,7 +521,7 @@ export default function StockOut() {
                         </div>
                     </div>
                 </div>
-            </div>
+            </fieldset>
 
             <Modal
                 isOpen={isAddModalOpen}

@@ -1,12 +1,13 @@
 import { warehouseNow, warehouseDate, receiptPrintDate } from '../../lib/warehouseTime';
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import Modal from "../../components/ui/Modal";
 import AddStockItemForm from "./AddStockItemForm";
-import { stockService } from "../../services/stockService";
+import useAuthStore from '../../lib/authStore';
+import { stockService, pendingReceipt } from "../../services/stockService";
 import { productService } from "../../services/productService";
 import { supplierService } from "../../services/supplierService";
 import PrintTicketModal from "./PrintTicketModal";
@@ -23,7 +24,10 @@ const getTodayDateString = () => warehouseDate(warehouseNow());
 
 export default function StockIn() {
     const queryClient = useQueryClient();
-    const DRAFT_KEY = "stock-in-draft-v1";
+    const account = useAuthStore(state => state.username);
+    const DRAFT_KEY = `stock-in-draft-v1:${account}`;
+    const submitting = useRef(false);
+    const draftId = useRef(crypto.randomUUID());
 
     const [items, setItems] = useState([]);
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -39,6 +43,7 @@ export default function StockIn() {
 
         try {
             const draft = JSON.parse(rawDraft);
+            draftId.current = draft.draftId || draftId.current;
             setItems(Array.isArray(draft.items) ? draft.items : []);
             setSupplier(draft.supplier || "");
             setImportDate(getTodayDateString());
@@ -116,44 +121,61 @@ export default function StockIn() {
     );
 
     const createTicketMutation = useMutation({
-        mutationFn: (newTicket) => stockService.createInwardTicket(newTicket),
+        mutationFn: (newTicket) => stockService.createInwardTicket(newTicket, draftId.current),
         onSuccess: (response, variables) => {
+            const completedDraftId = draftId.current;
             toast.success("Lưu phiếu nhập kho thành công");
 
-            const selectedSupplier = suppliers.find(s => s.id === Number(supplier));
+            const selectedSupplier = suppliers.find(s => s.id === Number(variables.supplierId));
 
             // Lưu dữ liệu vào state để gọi Modal in
             setPrintData({
                 code: variables?.code || ticketCode,
                 date: receiptPrintDate(response),
                 partnerName: selectedSupplier ? selectedSupplier.name : 'Không rõ',
-                reason: note,
-                items: [...items]
+                reason: variables.note,
+                items: variables.items.map(item => ({ ...items.find(row => row.productId === item.productId), ...item, importPrice: item.price, exportPrice: item.price }))
             });
 
+            draftId.current = crypto.randomUUID();
             setItems([]);
             setSupplier("");
             setImportDate(getTodayDateString());
             setNote("");
             setTicketCode(generateTicketCode("PN"));
-            localStorage.removeItem(DRAFT_KEY);
+            const savedDraft = localStorage.getItem(DRAFT_KEY);
+            if (savedDraft && JSON.parse(savedDraft).draftId === completedDraftId) localStorage.removeItem(DRAFT_KEY);
             queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
             queryClient.invalidateQueries({ queryKey: ["stock-history"] });
             queryClient.invalidateQueries({ queryKey: ["products"] });
         },
+        onSettled: () => { submitting.current = false; },
         onError: (error) => {
             const message =
                 error?.response?.data?.message ||
                 error?.response?.data ||
+                error?.message ||
                 "Có lỗi xảy ra khi lưu phiếu nhập";
             toast.error(String(message));
         },
     });
 
     const handleSubmit = () => {
+        if (submitting.current || createTicketMutation.isPending) return;
         const codeForSubmit = ticketCode.trim() || generateTicketCode("PN");
         if (!ticketCode.trim()) {
             setTicketCode(codeForSubmit);
+        }
+
+        const pending = pendingReceipt('import', draftId.current);
+        if (pending) {
+            setTicketCode(pending.code);
+            setNote(pending.note || "");
+            setItems(pending.items.map((item, index) => ({ ...items.find(row => row.productId === item.productId), ...item, tempId: index, importPrice: item.price || 0 })));
+            setSupplier(String(pending.supplierId));
+            submitting.current = true;
+            createTicketMutation.mutate(pending);
+            return;
         }
 
         if (!supplier) {
@@ -172,6 +194,14 @@ export default function StockIn() {
             price: Math.max(0, Number(item.importPrice) || 0),
         }));
 
+        try {
+            localStorage.setItem(DRAFT_KEY, JSON.stringify({ draftId: draftId.current, items, supplier, importDate, note, ticketCode: codeForSubmit }));
+
+        } catch {
+            toast.error("Không thể lưu bản nháp; chưa gửi phiếu.");
+            return;
+        }
+        submitting.current = true;
         createTicketMutation.mutate({
             code: codeForSubmit,
             supplierId: Number(supplier),
@@ -181,17 +211,28 @@ export default function StockIn() {
     };
 
     const handleSaveDraft = () => {
-        const draft = { items, supplier, importDate, note, ticketCode }; // Lưu thêm ticketCode
+        if (pendingReceipt('import', draftId.current)) {
+            toast.warning("Bản nháp đã gửi được giữ nguyên để thử lại.");
+            return;
+        }
+        const draft = { draftId: draftId.current, items, supplier, importDate, note, ticketCode }; // Lưu thêm ticketCode
         localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
         toast.success("Đã lưu bản nháp phiếu nhập");
     };
 
     const handleCancelDraft = () => {
+        if (submitting.current) {
+            toast.warning("Phiếu đang gửi. Vui lòng chờ kết quả.");
+            return;
+        }
         const accepted = window.confirm(
-            "Bạn có chắc muốn hủy thao tác và xóa bản nháp hiện tại?",
+            pendingReceipt('import', draftId.current)
+                ? "Phiếu có thể đã được tạo. Bạn đã đối chiếu lịch sử và muốn bỏ bản nháp này? Thao tác này không hủy phiếu đã lưu."
+                : "Bạn có chắc muốn hủy thao tác và xóa bản nháp hiện tại?",
         );
         if (!accepted) return;
 
+        draftId.current = crypto.randomUUID();
         setItems([]);
         setSupplier("");
         setImportDate(getTodayDateString());
@@ -213,7 +254,7 @@ export default function StockIn() {
                 </p>
             </div>
 
-            <div className="grid grid-cols-12 gap-8">
+            <fieldset disabled={createTicketMutation.isPending} className="grid grid-cols-12 gap-8">
                 <div className="col-span-12 lg:col-span-4 flex flex-col gap-6">
                     <section className="bg-surface-container-lowest p-8 rounded-xl shadow-sm border border-outline-variant/10 relative overflow-hidden">
                         <div className="absolute top-0 left-0 w-1.5 h-full bg-primary"></div>
@@ -503,7 +544,7 @@ export default function StockIn() {
                         </div>
                     </div>
                 </div>
-            </div>
+            </fieldset>
 
             <Modal
                 isOpen={isAddModalOpen}

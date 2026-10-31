@@ -18,6 +18,25 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class ReceiptRetryTest {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"uk_import_receipts_code", "PUBLIC.UK_IMPORT_RECEIPTS_CODE_INDEX_A"})
+    void idempotentCreationRetriesGeneratedCodeCollisionInANewTransaction(String constraint) {
+        ReceiptIdempotencyService idempotency = mock(ReceiptIdempotencyService.class);
+        var service = spy(new InventoryService(mock(ProductRepository.class), mock(ImportReceiptRepository.class),
+                mock(ExportReceiptRepository.class), mock(StockTransactionRepository.class),
+                mock(org.springframework.amqp.rabbit.core.RabbitTemplate.class),
+                mock(org.springframework.context.ApplicationEventPublisher.class), mock(PlatformTransactionManager.class), idempotency));
+        var failure = new DataIntegrityViolationException("duplicate receipt code",
+                new ConstraintViolationException("duplicate receipt code", new SQLException("duplicate", "23505"), constraint));
+        var expected = com.syncstock.inventory.dto.ReceiptResponse.builder().receiptId(9).build();
+        when(idempotency.execute(any(), any(), any(), any(), any())).thenThrow(failure).thenReturn(expected);
+        var request = ImportRequest.builder().items(List.of(StockItemRequest.builder().productId(1).quantity(1).build())).build();
+        String key = java.util.UUID.randomUUID().toString();
+        assertSame(expected, service.importStock(request, 1, key));
+        verify(idempotency, times(2)).execute(eq(1), eq("IMPORT"), eq(key), same(request), any());
+        verify(service, times(2)).generateReceiptCode("PN");
+    }
+
     @Test
     void unrelatedConstraintIsNotRetriedOrTranslatedToCodeCollision() {
         ImportReceiptRepository receipts = mock(ImportReceiptRepository.class);
@@ -27,7 +46,7 @@ class ReceiptRetryTest {
         InventoryService service = spy(new InventoryService(mock(ProductRepository.class), receipts,
                 mock(ExportReceiptRepository.class), mock(StockTransactionRepository.class),
                 mock(org.springframework.amqp.rabbit.core.RabbitTemplate.class),
-                mock(org.springframework.context.ApplicationEventPublisher.class), manager));
+                mock(org.springframework.context.ApplicationEventPublisher.class), manager, mock(ReceiptIdempotencyService.class)));
         DataIntegrityViolationException failure = new DataIntegrityViolationException("check failed",
                 new ConstraintViolationException("check failed", new SQLException("check failed"), "another_constraint"));
         when(receipts.save(any())).thenThrow(failure);

@@ -57,6 +57,7 @@ public class InventoryService {
     private final RabbitTemplate rabbitTemplate;
     private final ApplicationEventPublisher eventPublisher;
     private final PlatformTransactionManager transactionManager;
+    private final ReceiptIdempotencyService idempotencyService;
 
     @Transactional(readOnly = true)
     public PagedResult<StockItemResponse> getStockOverview(int pageNumber, int pageSize) {
@@ -119,6 +120,34 @@ public class InventoryService {
     @Transactional(readOnly = true)
     public PagedResult<StockTransactionResponse> getTransactionHistory(int limit) {
         return getTransactionHistory(1, limit);
+    }
+
+    public ReceiptResponse importStock(ImportRequest request, Integer userId, String key) {
+        return createIdempotentReceipt(request, userId, key, "IMPORT", request.getCode(), "PN",
+                "uk_import_receipts_code", code -> importStockInTransaction(request, code));
+    }
+
+    public ReceiptResponse exportStock(ExportRequest request, Integer userId, String key) {
+        return createIdempotentReceipt(request, userId, key, "EXPORT", request.getCode(), "PX",
+                "uk_export_receipts_code", code -> exportStockInTransaction(request, code));
+    }
+
+    private ReceiptResponse createIdempotentReceipt(Object request, Integer userId, String key,
+            String operation, String suppliedCode, String prefix, String constraint,
+            Function<String, ReceiptResponse> work) {
+        boolean generated = suppliedCode == null || suppliedCode.isBlank();
+        for (int attempt = 0; ; attempt++) {
+            String code = generated ? generateReceiptCode(prefix) : suppliedCode.trim();
+            try {
+                return idempotencyService.execute(userId, operation, key, request, () -> work.apply(code));
+            } catch (DataIntegrityViolationException ex) {
+                if (!isReceiptCodeCollision(ex, constraint)) throw ex;
+                if (!generated) throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Mã phiếu đã tồn tại. Vui lòng chọn mã khác.");
+                if (attempt == 3) throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Không thể tạo mã phiếu duy nhất sau 3 lần thử lại. Vui lòng thử lại.");
+            }
+        }
     }
 
     public ReceiptResponse importStock(ImportRequest request) {
@@ -321,8 +350,11 @@ public class InventoryService {
             if (cause instanceof ConstraintViolationException violation
                     && violation.getConstraintName() != null) {
                 String name = violation.getConstraintName().replace("`", "");
+                String simpleName = name.substring(name.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT);
                 if (name.equalsIgnoreCase(constraint)
-                        || name.toLowerCase(java.util.Locale.ROOT).endsWith("." + constraint)) {
+                        || name.toLowerCase(java.util.Locale.ROOT).endsWith("." + constraint)
+                        || ("23505".equals(violation.getSQLState())
+                            && simpleName.matches(java.util.regex.Pattern.quote(constraint) + "_index_[0-9a-f]+"))) {
                     return true;
                 }
             }

@@ -48,7 +48,7 @@ class ReceiptTimeTest {
         var history = mock(StockTransactionRepository.class);
         var publisher = mock(ApplicationEventPublisher.class);
         var service = new InventoryService(products, imports, exports, history,
-                mock(RabbitTemplate.class), publisher, mock(PlatformTransactionManager.class));
+                mock(RabbitTemplate.class), publisher, mock(PlatformTransactionManager.class), mock(ReceiptIdempotencyService.class));
         when(products.findById(1)).thenReturn(Optional.of(Product.builder().id(1).stock(20).build()));
         when(imports.save(any())).thenAnswer(i -> { ImportReceipt r = i.getArgument(0); r.setId(1); return r; });
         when(exports.save(any())).thenAnswer(i -> { ExportReceipt r = i.getArgument(0); r.setId(2); return r; });

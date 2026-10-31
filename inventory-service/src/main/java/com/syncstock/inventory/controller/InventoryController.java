@@ -8,6 +8,11 @@ import com.syncstock.inventory.dto.StockItemResponse;
 import com.syncstock.inventory.dto.StockTransactionResponse;
 import com.syncstock.inventory.service.InventoryService;
 import jakarta.validation.Valid;
+import com.syncstock.common.security.UserPrincipal;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -51,15 +56,21 @@ public class InventoryController {
 
     @PostMapping("/import")
     @PreAuthorize("hasAnyAuthority('Admin', 'ThuKho')")
-    public ResponseEntity<ReceiptResponse> importStock(@Valid @RequestBody ImportRequest request) {
-        ReceiptResponse response = inventoryService.importStock(request);
+    public ResponseEntity<ReceiptResponse> importStock(@Valid @RequestBody ImportRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        if (key == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu header Idempotency-Key");
+        ReceiptResponse response = inventoryService.importStock(request, principal == null ? null : principal.getUserId(), key);
         return ResponseEntity.ok(response);
     }
 
     @PostMapping("/export")
     @PreAuthorize("hasAnyAuthority('Admin', 'ThuKho')")
-    public ResponseEntity<ReceiptResponse> exportStock(@Valid @RequestBody ExportRequest request) {
-        ReceiptResponse response = inventoryService.exportStock(request);
+    public ResponseEntity<ReceiptResponse> exportStock(@Valid @RequestBody ExportRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        if (key == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu header Idempotency-Key");
+        ReceiptResponse response = inventoryService.exportStock(request, principal == null ? null : principal.getUserId(), key);
         return ResponseEntity.ok(response);
     }
 }

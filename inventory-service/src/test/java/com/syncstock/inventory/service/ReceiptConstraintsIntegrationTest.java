@@ -83,9 +83,23 @@ class ReceiptConstraintsIntegrationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"import", "export"})
+    void missingIdempotencyHeaderReturnsBadRequest(String type) throws Exception {
+        mvc.perform(post("/api/inventory/" + type).with(user(com.syncstock.common.security.UserPrincipal.builder()
+                        .userId(123).username("warehouse").role("Admin").active(true).build()))
+                        .with(csrf()).contentType("application/json")
+                        .content("{\"items\":[{\"productId\":" + productId + ",\"quantity\":2}]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Thiếu header Idempotency-Key"));
+        assertCounts(type, 0, 0, 10);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"import", "export"})
     void duplicateCodeHttpResponseContainsBusinessMessage(String type) throws Exception {
         create(type, "HTTP-CODE", List.of(item(productId, 2)));
-        mvc.perform(post("/api/inventory/" + type).with(user("warehouse").authorities(() -> "Admin"))
+        mvc.perform(post("/api/inventory/" + type).with(user(com.syncstock.common.security.UserPrincipal.builder()
+                        .userId(123).username("warehouse").role("Admin").active(true).build()))
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .with(csrf()).contentType("application/json")
                         .content("{\"code\":\"HTTP-CODE\",\"items\":[{\"productId\":" + productId + ",\"quantity\":2}]}"))
                 .andExpect(status().isConflict())
