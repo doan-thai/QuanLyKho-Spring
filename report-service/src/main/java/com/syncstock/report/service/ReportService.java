@@ -377,7 +377,7 @@ public class ReportService {
         try {
             String trimmed = to.trim();
             if (trimmed.length() == 10) {
-                return LocalDate.parse(trimmed, DateTimeFormatter.ISO_LOCAL_DATE).atTime(23, 59, 59, 999999999);
+                return LocalDate.parse(trimmed, DateTimeFormatter.ISO_LOCAL_DATE).plusDays(1).atStartOfDay().minusNanos(1000);
             }
             return LocalDateTime.parse(trimmed, DateTimeFormatter.ISO_DATE_TIME);
         } catch (Exception ex) {

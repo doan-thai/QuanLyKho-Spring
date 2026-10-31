@@ -1,5 +1,15 @@
 # ĐẶC TẢ KỸ THUẬT HỆ THỐNG SYNCSTOCK (SPRING CLOUD MICROSERVICES + MYSQL)
 
+### Quy ước thời gian dùng chung (mục 1, 2.1, 2.4, 2.5, 2.6 và frontend)
+
+- Thời gian nghiệp vụ mới dùng `Asia/Ho_Chi_Minh`. Backend lấy thời điểm qua `BusinessTime`, chuyển sang `LocalDateTime` Việt Nam đúng một lần, cắt tới microsecond cho `DATETIME(6)`. Không phụ thuộc múi giờ mặc định JVM, kể cả JVM UTC.
+- Giữ kiểu cột `DATETIME(6)` và các trường JSON local không offset. Không gắn `Z` cho giá trị local; không dùng cấu hình TZ/JDBC/Hibernate như một phép chuyển đổi dữ liệu. Không dùng giờ DB để thay thế nguồn thời gian nghiệp vụ.
+- Mỗi lần tạo phiếu nhập/xuất lấy một thời điểm chung cho phiếu và tất cả dòng lịch sử. Response tạo phiếu bổ sung `date` (ISO local datetime, không offset), giữ các trường cũ; frontend dùng `date` này để in, không dùng ngày trên form hay giờ máy khách. Sự kiện nhập lấy thời gian phiếu, giữ định dạng JSON sự kiện hiện tại tới giây.
+- Ngày `from/to` của report là ngày lịch Việt Nam. `from` gồm mốc `00:00:00`; `to` gồm toàn bộ ngày cuối. Inventory giữ hợp đồng cận datetime `>= from`, `<= to`; report ánh xạ ngày cuối sang `23:59:59.999999`, tương đương trước đầu ngày kế tiếp với độ chính xác `DATETIME(6)`. Datetime truyền trực tiếp vẫn là cận local bao gồm. Hành vi input sai/offset hiện hữu không thay đổi trong bước này.
+- Frontend tính hôm nay, tháng, nhóm biểu đồ và ngày in theo giờ Việt Nam độc lập múi giờ trình duyệt. CSV fallback giữ timestamp local như CSV/XLSX backend, không chuyển sang ISO UTC. Bộ lọc ngày frontend dùng khoảng đầu ngày đến trước đầu ngày kế tiếp để giữ phần lẻ giây cuối ngày. Thiếu ngày đã lưu hiển thị `-`, không tự gán giờ hiện tại cho giao dịch.
+- Không sửa schema hoặc dịch dữ liệu lịch sử trong bước này. Ý nghĩa múi giờ của dữ liệu cũ chưa được chứng minh; phải đối chiếu cấu hình triển khai và chứng từ có mốc thời gian đáng tin cậy trước khi kết luận hoặc lập migration riêng. Không tự cộng/trừ 7 giờ. Việc hiển thị lịch sử không xác nhận rằng dữ liệu cũ đã được chuẩn hóa.
+- Kiểm chứng bắt buộc với JVM UTC: trước/sau nửa đêm Việt Nam, đầu/cuối kỳ tới microsecond, cùng thời gian phiếu/lịch sử/report/response in và không chuyển múi giờ hai lần. Test H2 không thay thế round-trip MySQL thực tế; cần Docker cho các test MySQL/Testcontainers.
+
 ## 1. Kiến trúc Hạ tầng & Cơ sở dữ liệu MySQL
 - **Container `mysql` (Port `3306:3306`):** Khởi chạy cùng script `scripts/init-mysql.sql` tạo sẵn 3 Databases:
   1. `auth_db` (dành riêng cho `auth-service`)

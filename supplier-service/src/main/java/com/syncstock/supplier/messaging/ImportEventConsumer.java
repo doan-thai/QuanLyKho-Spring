@@ -1,5 +1,6 @@
 package com.syncstock.supplier.messaging;
 
+import com.syncstock.common.time.BusinessTime;
 import com.syncstock.supplier.config.RabbitMQConfig;
 import com.syncstock.supplier.entity.ProcessedEvent;
 import com.syncstock.supplier.entity.SupplierInfo;
@@ -70,7 +71,7 @@ public class ImportEventConsumer {
         // Cập nhật ngày giao dịch gần nhất
         LocalDateTime lastTx = event.getImportDate() != null
                 ? event.getImportDate()
-                : LocalDateTime.now();
+                : BusinessTime.now();
 
         // Tính lại reliabilityScore
         BigDecimal newScore = calculateReliabilityScore(supplier, newCount, newTotalValue, lastTx);
@@ -85,7 +86,7 @@ public class ImportEventConsumer {
         // Lưu vết event đã xử lý thành công để đảm bảo Idempotency
         processedEventRepository.save(ProcessedEvent.builder()
                 .receiptId(event.getReceiptId())
-                .processedAt(LocalDateTime.now())
+                .processedAt(BusinessTime.now())
                 .build());
 
         log.info("[RabbitMQ] Updated supplier #{} ({}): transactions={}, totalValue={}, score={}",
@@ -99,7 +100,7 @@ public class ImportEventConsumer {
                                                   BigDecimal totalValue, LocalDateTime lastDate) {
         double ageDays = 0.0;
         if (lastDate != null) {
-            long seconds = Duration.between(lastDate, LocalDateTime.now()).getSeconds();
+            long seconds = Duration.between(lastDate, BusinessTime.now()).getSeconds();
             ageDays = Math.max(0.0, seconds / 86400.0);
         }
 

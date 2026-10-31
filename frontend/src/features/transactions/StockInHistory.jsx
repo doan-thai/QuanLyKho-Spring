@@ -1,3 +1,4 @@
+import { formatWarehouseDate } from '../../lib/warehouseTime';
 import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Search, Loader2, ArrowDownLeft, ArrowUpRight } from "lucide-react";
@@ -174,9 +175,7 @@ export default function StockInHistory() {
                                                 {item.quantity || 0}
                                             </td>
                                             <td className="px-6 py-5 text-sm font-bold text-slate-500">
-                                                {new Date(
-                                                    item.date || item.transactionDate || Date.now(),
-                                                ).toLocaleString("vi-VN")}
+                                                {formatWarehouseDate(item.date || item.transactionDate, true)}
                                             </td>
                                             <td className="px-6 py-5 text-right text-sm font-medium text-slate-400 italic">
                                                 {item.note || "-"}
@@ -208,7 +207,7 @@ export default function StockInHistory() {
                                     #{selectedTransaction.id}
                                 </h3>
                                 <p className="text-slate-500 mt-2 text-sm">
-                                    {new Date(selectedTransaction.date || Date.now()).toLocaleString("vi-VN")}
+                                    {formatWarehouseDate(selectedTransaction.date || selectedTransaction.transactionDate, true)}
                                 </p>
                             </div>
                             
@@ -227,7 +226,7 @@ export default function StockInHistory() {
                                 <PrintActionButton 
                                     ticketData={{
                                         code: selectedTransaction.id,
-                                        date: new Date(selectedTransaction.date || Date.now()).toLocaleDateString("vi-VN"),
+                                        date: formatWarehouseDate(selectedTransaction.date || selectedTransaction.transactionDate),
                                         partnerName: selectedTransaction.partnerName || "Không có",
                                         reason: selectedTransaction.note || "Hệ thống ghi nhận",
                                         // Vì bảng lịch sử hiện theo từng dòng SP, ta gói nó vào array items để in

@@ -56,9 +56,9 @@ class ReportServiceTest {
    .id(i).productId(1).productName("P").type("EXPORT").quantity(2)
    .unitPrice(BigDecimal.TEN).totalAmount(BigDecimal.valueOf(20)).date(date).build()).toList();
   when(client.getFilteredHistory(date.withDayOfMonth(1).toLocalDate().atStartOfDay(),
-   LocalDateTime.of(2020,1,31,23,59,59,999999999),null)).thenReturn(rows);
+   LocalDateTime.of(2020,1,31,23,59,59,999999000),null)).thenReturn(rows);
   when(client.getFilteredHistory(date.withDayOfMonth(1).toLocalDate().atStartOfDay(),
-   LocalDateTime.of(2020,1,31,23,59,59,999999999),"EXPORT")).thenReturn(rows);
+   LocalDateTime.of(2020,1,31,23,59,59,999999000),"EXPORT")).thenReturn(rows);
   var report=service.getBusinessReport("2020-01-01","2020-01-31",10,1);
   assertEquals(1201,report.getTotalExportCount());
   assertEquals(0,BigDecimal.valueOf(24020).compareTo(report.getTotalRevenue()));

@@ -1,3 +1,4 @@
+import { warehouseDate, warehouseNow } from '../../lib/warehouseTime';
 import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
@@ -5,18 +6,9 @@ import { ArrowDownLeft, ArrowUpRight, DownloadCloud, Loader2, RefreshCw, Search 
 import { reportService } from '../../services/reportService';
 import { toast } from 'sonner';
 
-// Hàm lấy ngày theo định dạng YYYY-MM-DD từ giờ địa phương
-const toLocalDateStr = (d) => {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-};
-
 const getDefaultDateRange = () => {
-  const today = new Date();
-  const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-  return { from: toLocalDateStr(firstDay), to: toLocalDateStr(today) };
+  const today = warehouseDate(warehouseNow());
+  return { from: today.slice(0, 8) + '01', to: today };
 };
 
 export default function Reports() {

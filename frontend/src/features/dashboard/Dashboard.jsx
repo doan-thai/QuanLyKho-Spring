@@ -1,3 +1,4 @@
+import { warehouseDate, warehouseNow, addCalendarDays, calendarWeekday } from '../../lib/warehouseTime';
 import React, { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -91,18 +92,15 @@ export default function Dashboard() {
                 0,
             );
 
-            const now = new Date();
+            const currentMonth = warehouseDate(warehouseNow()).slice(0, 7);
             const monthlyIn = history
                 .filter((tx) => {
-                    const d = new Date(
-                        tx.date || tx.transactionDate || Date.now(),
-                    );
+                    const month = warehouseDate(tx.date || tx.transactionDate).slice(0, 7);
                     const txType = String(
                         tx.type || tx.transactionType || "",
                     ).toUpperCase();
                     return (
-                        d.getMonth() === now.getMonth() &&
-                        d.getFullYear() === now.getFullYear() &&
+                        month === currentMonth &&
                         (txType.includes("IMPORT") ||
                             txType.includes("IN") ||
                             txType.includes("NHAP"))
@@ -112,15 +110,12 @@ export default function Dashboard() {
 
             const monthlyOut = history
                 .filter((tx) => {
-                    const d = new Date(
-                        tx.date || tx.transactionDate || Date.now(),
-                    );
+                    const month = warehouseDate(tx.date || tx.transactionDate).slice(0, 7);
                     const txType = String(
                         tx.type || tx.transactionType || "",
                     ).toUpperCase();
                     return (
-                        d.getMonth() === now.getMonth() &&
-                        d.getFullYear() === now.getFullYear() &&
+                        month === currentMonth &&
                         (txType.includes("EXPORT") ||
                             txType.includes("OUT") ||
                             txType.includes("XUAT"))
@@ -149,11 +144,10 @@ export default function Dashboard() {
                 "Th 7",
             ];
             const chartData = Array.from({ length: 7 }, (_, i) => {
-                const d = new Date();
-                d.setDate(d.getDate() - (6 - i));
+                const date = addCalendarDays(warehouseDate(warehouseNow()), -(6 - i));
                 return {
-                    dateStr: d.toISOString().split("T")[0],
-                    day: daysLabel[d.getDay()],
+                    dateStr: date,
+                    day: daysLabel[calendarWeekday(date)],
                     in: 0,
                     out: 0,
                 };
@@ -165,7 +159,7 @@ export default function Dashboard() {
                     return;
                 }
 
-                const dateStr = new Date(rawDate).toISOString().split("T")[0];
+                const dateStr = warehouseDate(rawDate);
                 const slot = chartData.find((d) => d.dateStr === dateStr);
                 if (!slot) {
                     return;

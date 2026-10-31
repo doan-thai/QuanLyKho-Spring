@@ -1,3 +1,4 @@
+import { localTimestamp, inWarehouseDateRange } from '../lib/warehouseTime';
 import axiosInstance from '../lib/axios'; // Đổi đường dẫn trỏ tới file api.js của sếp
 
 const csvEscape = (value) => {
@@ -14,29 +15,9 @@ const buildCsv = (headers, rows) => {
     return [head, ...lines].join('\n');
 };
 
-const resolveTxDate = (item) => {
-    const raw = item?.date || item?.transactionDate;
-    if (!raw) return null;
-    const parsed = new Date(raw);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
-};
+const resolveTxDate = (item) => localTimestamp(item?.date || item?.transactionDate);
 
-const inDateRange = (item, from, to) => {
-    const d = resolveTxDate(item);
-    if (!d) return false;
-
-    if (from) {
-        const fromDate = new Date(`${from}T00:00:00`);
-        if (d < fromDate) return false;
-    }
-
-    if (to) {
-        const toDate = new Date(`${to}T23:59:59`);
-        if (d > toDate) return false;
-    }
-
-    return true;
-};
+const inDateRange = (item, from, to) => inWarehouseDateRange(resolveTxDate(item), from, to);
 
 const toCsvBlob = (content) => new Blob([content], { type: 'text/csv;charset=utf-8' });
 
@@ -137,7 +118,7 @@ export const reportService = {
                     item.productName,
                     item.type || item.transactionType,
                     item.quantity,
-                    txDate ? txDate.toISOString() : '',
+                    txDate || '',
                     item.note
                 ];
             })

@@ -1,5 +1,6 @@
 package com.syncstock.supplier.service;
 
+import com.syncstock.common.time.BusinessTime;
 import com.syncstock.common.dto.PagedResult;
 import com.syncstock.supplier.client.InventoryAnalyticsClient;
 import com.syncstock.supplier.dto.InventoryHistoryDto;
@@ -83,7 +84,7 @@ public class SupplierService {
                 .email(normalizeField(request.getEmail()))
                 .address(normalizeField(request.getAddress()))
                 .isActive(request.getIsActive() != null ? request.getIsActive() : true)
-                .createdAt(LocalDateTime.now())
+                .createdAt(BusinessTime.now())
                 .totalTransactions(0)
                 .totalImportValue(BigDecimal.ZERO)
                 .reliabilityScore(Boolean.FALSE.equals(request.getIsActive())
@@ -195,7 +196,7 @@ public class SupplierService {
     private BigDecimal calculateReliabilityScore(SupplierInfo supplier, int count, BigDecimal totalValue, LocalDateTime lastDate) {
         double ageDays = 0.0;
         if (lastDate != null) {
-            long seconds = Duration.between(lastDate, LocalDateTime.now()).getSeconds();
+            long seconds = Duration.between(lastDate, BusinessTime.now()).getSeconds();
             ageDays = Math.max(0.0, seconds / 86400.0);
         }
 

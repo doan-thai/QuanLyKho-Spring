@@ -1,5 +1,6 @@
 package com.syncstock.inventory.service;
 
+import com.syncstock.common.time.BusinessTime;
 import com.syncstock.inventory.dto.ExportRequest;
 import com.syncstock.inventory.dto.ImportRequest;
 import com.syncstock.inventory.dto.ReceiptResponse;
@@ -130,11 +131,12 @@ public class InventoryService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Danh sách sản phẩm nhập kho không được để trống");
         }
 
+        LocalDateTime receiptDate = BusinessTime.now();
         ImportReceipt receipt = ImportReceipt.builder()
                 .code(ticketCode.trim())
                 .note(request.getNote() != null ? request.getNote().trim() : "")
                 .supplierId(request.getSupplierId())
-                .importDate(LocalDateTime.now())
+                .importDate(receiptDate)
                 .build();
 
         receipt = importReceiptRepository.save(receipt);
@@ -164,7 +166,7 @@ public class InventoryService {
                     .quantity(item.getQuantity())
                     .unitPrice(unitPrice)
                     .supplierId(request.getSupplierId())
-                    .transactionDate(LocalDateTime.now())
+                    .transactionDate(receiptDate)
                     .note(note)
                     .build();
 
@@ -198,6 +200,7 @@ public class InventoryService {
                 .message("Nhập kho thành công!")
                 .receiptId(receipt.getId())
                 .code(receipt.getCode())
+                .date(receiptDate)
                 .build();
     }
 
@@ -215,10 +218,11 @@ public class InventoryService {
                 ? request.getReason().trim()
                 : (request.getNote() != null ? request.getNote().trim() : "");
 
+        LocalDateTime receiptDate = BusinessTime.now();
         ExportReceipt receipt = ExportReceipt.builder()
                 .code(ticketCode.trim())
                 .reason(!exportReason.isBlank() ? exportReason : "Xuất kho")
-                .exportDate(LocalDateTime.now())
+                .exportDate(receiptDate)
                 .build();
 
         receipt = exportReceiptRepository.save(receipt);
@@ -256,7 +260,7 @@ public class InventoryService {
                     .quantity(item.getQuantity())
                     .unitPrice(unitPrice)
                     .supplierId(null)
-                    .transactionDate(LocalDateTime.now())
+                    .transactionDate(receiptDate)
                     .note(note)
                     .build();
 
@@ -269,6 +273,7 @@ public class InventoryService {
                 .message("Xuất kho thành công!")
                 .receiptId(receipt.getId())
                 .code(receipt.getCode())
+                .date(receiptDate)
                 .build();
     }
 
@@ -326,7 +331,7 @@ public class InventoryService {
     }
 
     String generateReceiptCode(String prefix) {
-        String timestamp = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").format(LocalDateTime.now());
+        String timestamp = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").format(BusinessTime.now());
         int randomPart = ThreadLocalRandom.current().nextInt(100, 1000);
         return prefix + "-" + timestamp + "-" + randomPart;
     }

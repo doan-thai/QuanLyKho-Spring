@@ -1,3 +1,4 @@
+import { formatWarehouseDate, warehouseNow } from '../../lib/warehouseTime';
 import React, { forwardRef } from 'react';
 
 const StockTicketTemplate = forwardRef(({ ticketData, type = "OUT" }, ref) => {
@@ -14,7 +15,7 @@ const StockTicketTemplate = forwardRef(({ ticketData, type = "OUT" }, ref) => {
                     <h1 className="text-3xl font-black uppercase">
                         {type === "OUT" ? "PHIẾU XUẤT KHO" : "PHIẾU NHẬP KHO"}
                     </h1>
-                    <p className="text-sm italic">Ngày: {ticketData.date || new Date().toLocaleDateString('vi-VN')}</p>
+                    <p className="text-sm italic">Ngày: {ticketData.date || formatWarehouseDate(warehouseNow())}</p>
                     <p className="text-sm font-bold">Mã phiếu: {ticketData.code}</p>
                 </div>
             </div>

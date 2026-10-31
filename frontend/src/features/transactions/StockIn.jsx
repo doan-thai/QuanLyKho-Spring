@@ -1,3 +1,4 @@
+import { warehouseNow, warehouseDate, receiptPrintDate } from '../../lib/warehouseTime';
 import React, { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -11,18 +12,14 @@ import { supplierService } from "../../services/supplierService";
 import PrintTicketModal from "./PrintTicketModal";
 
 const generateTicketCode = (prefix) => {
-    const now = new Date();
-    const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
-    const timePart = `${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}`;
+    const now = warehouseNow();
+    const datePart = now.slice(0, 10).replaceAll('-', '');
+    const timePart = now.slice(11, 19).replaceAll(':', '');
     const randomPart = Math.floor(100 + Math.random() * 900);
     return `${prefix}-${datePart}${timePart}-${randomPart}`;
 };
 
-const getTodayDateString = () => {
-    const now = new Date();
-    const localNow = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
-    return localNow.toISOString().split("T")[0];
-};
+const getTodayDateString = () => warehouseDate(warehouseNow());
 
 export default function StockIn() {
     const queryClient = useQueryClient();
@@ -120,7 +117,7 @@ export default function StockIn() {
 
     const createTicketMutation = useMutation({
         mutationFn: (newTicket) => stockService.createInwardTicket(newTicket),
-        onSuccess: (_, variables) => {
+        onSuccess: (response, variables) => {
             toast.success("Lưu phiếu nhập kho thành công");
 
             const selectedSupplier = suppliers.find(s => s.id === Number(supplier));
@@ -128,7 +125,7 @@ export default function StockIn() {
             // Lưu dữ liệu vào state để gọi Modal in
             setPrintData({
                 code: variables?.code || ticketCode,
-                date: importDate,
+                date: receiptPrintDate(response),
                 partnerName: selectedSupplier ? selectedSupplier.name : 'Không rõ',
                 reason: note,
                 items: [...items]
