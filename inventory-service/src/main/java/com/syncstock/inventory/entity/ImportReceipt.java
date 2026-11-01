@@ -36,6 +36,9 @@ public class ImportReceipt {
     @Column(name = "supplier_id")
     private Integer supplierId;
 
+    @Column(name = "supplier_name_snapshot", length = 200)
+    private String supplierNameSnapshot;
+
     @Column(name = "import_date", nullable = false)
     private LocalDateTime importDate;
 }

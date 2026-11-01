@@ -33,7 +33,7 @@ class FlywayMigrationTest {
         flyway.clean();
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(4, result.migrationsExecuted);
+        assertEquals(5, result.migrationsExecuted);
 
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement()) {
@@ -76,7 +76,7 @@ class FlywayMigrationTest {
 
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(3, result.migrationsExecuted);
+        assertEquals(4, result.migrationsExecuted);
 
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement();

@@ -44,6 +44,13 @@ class ReceiptConstraintsIntegrationTest {
         registry.add("jwt.secret", () -> signingKey);
     }
 
+    @org.springframework.boot.test.mock.mockito.MockBean
+    com.syncstock.inventory.client.SupplierClient supplierClient;
+    @org.junit.jupiter.api.BeforeEach
+    void supplierAvailable() {
+        org.mockito.Mockito.when(supplierClient.requireActive(1)).thenReturn(
+                new com.syncstock.inventory.client.SupplierClient.Supplier(1, "Supplier", true));
+    }
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
     @SpyBean InventoryService inventory;
@@ -60,12 +67,12 @@ class ReceiptConstraintsIntegrationTest {
     }
 
     private StockItemRequest item(int id, int quantity) {
-        return StockItemRequest.builder().productId(id).quantity(quantity).build();
+        return StockItemRequest.builder().productId(id).quantity(quantity).price(java.math.BigDecimal.ZERO).build();
     }
 
     private ReceiptResponse create(String type, String code, List<StockItemRequest> items) {
         return type.equals("import")
-                ? inventory.importStock(ImportRequest.builder().code(code).items(items).build())
+                ? inventory.importStock(ImportRequest.builder().supplierId(1).code(code).items(items).build())
                 : inventory.exportStock(ExportRequest.builder().code(code).items(items).build());
     }
 
@@ -87,7 +94,7 @@ class ReceiptConstraintsIntegrationTest {
         mvc.perform(post("/api/inventory/" + type).with(user(com.syncstock.common.security.UserPrincipal.builder()
                         .userId(123).username("warehouse").role("Admin").active(true).build()))
                         .with(csrf()).contentType("application/json")
-                        .content("{\"items\":[{\"productId\":" + productId + ",\"quantity\":2}]}"))
+                        .content("{\"supplierId\":1,\"items\":[{\"productId\":" + productId + ",\"quantity\":2,\"price\":0}]}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("Thiếu header Idempotency-Key"));
         assertCounts(type, 0, 0, 10);
@@ -101,7 +108,7 @@ class ReceiptConstraintsIntegrationTest {
                         .userId(123).username("warehouse").role("Admin").active(true).build()))
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .with(csrf()).contentType("application/json")
-                        .content("{\"code\":\"HTTP-CODE\",\"items\":[{\"productId\":" + productId + ",\"quantity\":2}]}"))
+                        .content("{\"code\":\"HTTP-CODE\",\"supplierId\":1,\"items\":[{\"productId\":" + productId + ",\"quantity\":2,\"price\":0}]}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("Mã phiếu đã tồn tại. Vui lòng chọn mã khác."));
     }

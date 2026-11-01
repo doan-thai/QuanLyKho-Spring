@@ -29,14 +29,37 @@ public class ReceiptIdempotencyService {
     private final ObjectMapper mapper;
     private final PlatformTransactionManager transactionManager;
 
-    public ReceiptResponse execute(Integer userId, String operation, String key, Object request,
-                                   Supplier<ReceiptResponse> work) {
+    /** Short, non-locking replay check, completed before any external HTTP call. */
+    public Optional<ReceiptResponse> findCompleted(Integer userId, String operation, String key, Object request) {
+        validateIdentity(userId, key);
+        String hash = fingerprint(request);
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        tx.setReadOnly(true);
+        return tx.execute(status -> jdbc.query(
+                "SELECT request_hash,response_json FROM receipt_idempotency "
+                        + "WHERE user_id=? AND operation=? AND idempotency_key=? AND expires_at>?",
+                rs -> {
+                    if (!rs.next()) return Optional.empty();
+                    if (!hash.equals(rs.getString(1))) throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "Idempotency-Key đã dùng với nội dung khác");
+                    try { return Optional.of(mapper.readValue(rs.getString(2), ReceiptResponse.class)); }
+                    catch (Exception error) { throw new IllegalStateException("Cannot read receipt response", error); }
+                }, userId, operation, key, Timestamp.from(Instant.now())));
+    }
+
+    private void validateIdentity(Integer userId, String key) {
         if (userId == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         try {
             if (key == null || !UUID.fromString(key).toString().equals(key)) throw new IllegalArgumentException();
         } catch (IllegalArgumentException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Idempotency-Key phải là UUID chữ thường hợp lệ");
         }
+    }
+
+    public ReceiptResponse execute(Integer userId, String operation, String key, Object request,
+                                   Supplier<ReceiptResponse> work) {
+        validateIdentity(userId, key);
         String hash = fingerprint(request);
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);

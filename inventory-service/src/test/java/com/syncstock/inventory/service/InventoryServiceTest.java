@@ -63,6 +63,9 @@ class InventoryServiceTest {
     @Mock
     private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
+    @Mock
+    private com.syncstock.inventory.client.SupplierClient supplierClient;
+
     @InjectMocks
     private InventoryService inventoryService;
 
@@ -71,6 +74,7 @@ class InventoryServiceTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(supplierClient.requireActive(1)).thenReturn(new com.syncstock.inventory.client.SupplierClient.Supplier(1, "Supplier", true));
         org.mockito.Mockito.lenient().doAnswer(invocation -> {
             com.syncstock.inventory.event.ImportCompletedEvent event = invocation.getArgument(0);
             inventoryService.handleImportCompletedEvent(event);
@@ -291,7 +295,7 @@ class InventoryServiceTest {
     }
 
     @Test
-    @DisplayName("importStock: Không có supplierId (null) -> Không publish event")
+    @DisplayName("importStock: Không có supplierId (null) -> Từ chối trước khi ghi DB")
     void importStock_NoSupplierId_ShouldNotPublishEvent() {
         ImportRequest request = ImportRequest.builder()
                 .code("PN-20261025-888")
@@ -305,16 +309,9 @@ class InventoryServiceTest {
                 ))
                 .build();
 
-        when(importReceiptRepository.save(any(ImportReceipt.class))).thenAnswer(invocation -> {
-            ImportReceipt r = invocation.getArgument(0);
-            r.setId(888);
-            return r;
-        });
-        when(productRepository.findById(1)).thenReturn(java.util.Optional.of(normalProduct));
-
-        inventoryService.importStock(request);
-
-        verifyNoInteractions(outbox);
+        var error = assertThrows(ResponseStatusException.class, () -> inventoryService.importStock(request));
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        verifyNoInteractions(supplierClient, importReceiptRepository, productRepository, stockTransactionRepository, outbox);
     }
 
     @Test

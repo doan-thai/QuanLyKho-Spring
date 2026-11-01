@@ -1,6 +1,7 @@
 package com.syncstock.inventory.service;
 
 import com.syncstock.common.time.BusinessTime;
+import com.syncstock.inventory.client.SupplierClient;
 import com.syncstock.inventory.dto.ExportRequest;
 import com.syncstock.inventory.dto.ImportRequest;
 import com.syncstock.inventory.dto.ReceiptResponse;
@@ -56,6 +57,7 @@ public class InventoryService {
     private final ApplicationEventPublisher eventPublisher;
     private final PlatformTransactionManager transactionManager;
     private final ReceiptIdempotencyService idempotencyService;
+    private final SupplierClient supplierClient;
 
     @Transactional(readOnly = true)
     public PagedResult<StockItemResponse> getStockOverview(int pageNumber, int pageSize) {
@@ -121,8 +123,13 @@ public class InventoryService {
     }
 
     public ReceiptResponse importStock(ImportRequest request, Integer userId, String key) {
+        requireNoImportTransaction();
+        var completed = idempotencyService.findCompleted(userId, "IMPORT", key, request);
+        if (completed.isPresent()) return completed.get();
+        validateImport(request);
+        var supplier = supplierClient.requireActive(request.getSupplierId());
         return createIdempotentReceipt(request, userId, key, "IMPORT", request.getCode(), "PN",
-                "uk_import_receipts_code", code -> importStockInTransaction(request, code));
+                "uk_import_receipts_code", code -> importStockInTransaction(request, code, supplier.name()));
     }
 
     public ReceiptResponse exportStock(ExportRequest request, Integer userId, String key) {
@@ -149,20 +156,53 @@ public class InventoryService {
     }
 
     public ReceiptResponse importStock(ImportRequest request) {
+        requireNoImportTransaction();
+        validateImport(request);
+        var supplier = supplierClient.requireActive(request.getSupplierId());
         return createReceipt(request.getCode(), "PN", "uk_import_receipts_code",
-                code -> importStockInTransaction(request, code));
+                code -> importStockInTransaction(request, code, supplier.name()));
     }
 
-    private ReceiptResponse importStockInTransaction(ImportRequest request, String ticketCode) {
+    private void requireNoImportTransaction() {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Import supplier validation must precede the database transaction");
+        }
+    }
+
+    private void validateImport(ImportRequest request) {
+        if (request.getSupplierId() == null || request.getSupplierId() <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nhà cung cấp là bắt buộc và phải có ID dương");
+        }
         if (request.getItems() == null || request.getItems().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Danh sách sản phẩm nhập kho không được để trống");
         }
+        BigDecimal total = BigDecimal.ZERO;
+        BigDecimal max = new BigDecimal("9999999999999999.99");
+        for (StockItemRequest item : request.getItems()) {
+            if (item == null || item.getProductId() == null || item.getProductId() <= 0
+                    || item.getQuantity() == null || item.getQuantity() <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Sản phẩm và số lượng nhập kho phải hợp lệ");
+            }
+            BigDecimal price = item.getPrice();
+            if (price == null || price.signum() < 0 || price.scale() > 2 || price.compareTo(max) > 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Giá nhập là bắt buộc, không âm, tối đa 16 chữ số nguyên và 2 chữ số thập phân");
+            }
+            total = total.add(price.multiply(BigDecimal.valueOf(item.getQuantity())));
+        }
+        if (total.compareTo(max) > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tổng tiền phiếu nhập vượt giới hạn DECIMAL(18,2)");
+        }
+    }
+
+    private ReceiptResponse importStockInTransaction(ImportRequest request, String ticketCode, String supplierName) {
 
         LocalDateTime receiptDate = BusinessTime.now();
         ImportReceipt receipt = ImportReceipt.builder()
                 .code(ticketCode.trim())
                 .note(request.getNote() != null ? request.getNote().trim() : "")
                 .supplierId(request.getSupplierId())
+                .supplierNameSnapshot(supplierName)
                 .importDate(receiptDate)
                 .build();
 
@@ -179,9 +219,7 @@ public class InventoryService {
             product.setStock(product.getStock() + item.getQuantity());
             productRepository.save(product);
 
-            BigDecimal unitPrice = item.getPrice() != null && item.getPrice().compareTo(BigDecimal.ZERO) >= 0
-                    ? item.getPrice()
-                    : BigDecimal.ZERO;
+            BigDecimal unitPrice = item.getPrice();
 
             String note = (request.getNote() != null && !request.getNote().isBlank())
                     ? "Nhập theo phiếu " + receipt.getId() + " - " + request.getNote().trim()
@@ -206,10 +244,7 @@ public class InventoryService {
         if (request.getSupplierId() != null) {
             BigDecimal totalAmount = request.getItems().stream()
                     .map(item -> {
-                        BigDecimal price = item.getPrice() != null && item.getPrice().compareTo(BigDecimal.ZERO) > 0
-                                ? item.getPrice() : BigDecimal.ZERO;
-                        int qty = item.getQuantity() != null ? item.getQuantity() : 0;
-                        return price.multiply(BigDecimal.valueOf(qty));
+                        return item.getPrice().multiply(BigDecimal.valueOf(item.getQuantity()));
                     })
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
 

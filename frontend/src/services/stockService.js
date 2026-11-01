@@ -1,5 +1,6 @@
 import axiosInstance from '../lib/axios';
 import useAuthStore from '../lib/authStore';
+import { serializeImportReceipt } from '../features/transactions/importPrice';
 
 export function pendingReceipt(operation, draftId) {
     const account = useAuthStore.getState().username;
@@ -25,10 +26,25 @@ async function submitReceipt(operation, payload, draftId) {
         if (JSON.stringify(request.payload) !== JSON.stringify(payload)) {
             throw new Error('Phiếu trước chưa được đối chiếu. Khôi phục nội dung đã gửi để thử lại.');
         }
+        let importJson;
+        if (operation === 'import') {
+            try { importJson = serializeImportReceipt(request.payload); }
+            catch (error) {
+                // Serialization failed before HTTP; allow correction of an old invalid draft.
+                localStorage.removeItem(storageKey);
+                throw error;
+            }
+        }
         localStorage.setItem(storageKey, JSON.stringify(request));
         try {
             const response = await axiosInstance.post('/inventory/' + operation, request.payload, {
                 headers: { 'Idempotency-Key': request.key },
+                ...(operation === 'import' ? {
+                    transformRequest: [(_data, headers) => {
+                        headers.setContentType('application/json');
+                        return importJson;
+                    }],
+                } : {}),
             });
             // Keep the identity for another tab that still displays this draft.
             return response;

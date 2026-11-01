@@ -47,9 +47,16 @@ class ImportOutboxIntegrationTest {
         r.add("jwt.secret", () -> UUID.randomUUID().toString());
     }
 
+    @org.springframework.boot.test.mock.mockito.MockBean
+    com.syncstock.inventory.client.SupplierClient suppliers;
+    @org.junit.jupiter.api.BeforeEach
+    void supplierAvailable() {
+        org.mockito.Mockito.when(suppliers.requireActive(42)).thenReturn(
+                new com.syncstock.inventory.client.SupplierClient.Supplier(42, "Supplier", true));
+    }
     @Autowired InventoryService inventory;
     @Autowired ProductRepository products;
-    @Autowired ImportOutbox outbox;
+    @org.springframework.boot.test.mock.mockito.SpyBean ImportOutbox outbox;
     @Autowired ImportOutboxPublisher publisher;
     @Autowired RabbitTemplate rabbit;
     @Autowired JdbcTemplate jdbc;
@@ -69,20 +76,14 @@ class ImportOutboxIntegrationTest {
         Integer productId = request.getItems().getFirst().getProductId();
         long events = jdbc.queryForObject("SELECT COUNT(*) FROM inventory_outbox", Long.class);
         long history = jdbc.queryForObject("SELECT COUNT(*) FROM stock_transactions", Long.class);
-        var tx = new TransactionTemplate(transactions);
-        // Force a failure at commit AFTER the BEFORE_COMMIT listener has persisted its row.
-        assertThrows(IllegalStateException.class, () -> tx.execute(status -> {
-            inventory.importStock(request);
-            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                    new org.springframework.transaction.support.TransactionSynchronization() {
-                        @Override public int getOrder() { return Integer.MAX_VALUE; }
-                        @Override public void beforeCommit(boolean readOnly) {
-                            assertEquals(events + 1, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_outbox", Long.class));
-                            throw new IllegalStateException("Injected failure after outbox insert");
-                        }
-                    });
-            return null;
-        }));
+        // Fail after the BEFORE_COMMIT listener has inserted its outbox row.
+        org.mockito.Mockito.doAnswer(invocation -> {
+            invocation.callRealMethod();
+            assertEquals(events + 1, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_outbox", Long.class));
+            throw new IllegalStateException("simulated commit failure");
+        }).when(org.springframework.test.util.AopTestUtils.<ImportOutbox>getUltimateTargetObject(outbox))
+                .append(org.mockito.ArgumentMatchers.any());
+        assertThrows(IllegalStateException.class, () -> inventory.importStock(request));
         assertEquals(events, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_outbox", Long.class));
         assertEquals(history, jdbc.queryForObject("SELECT COUNT(*) FROM stock_transactions", Long.class));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM import_receipts WHERE code=?", Integer.class, request.getCode()));

@@ -46,12 +46,14 @@ class ReceiptTimeTest {
         var exports = mock(ExportReceiptRepository.class);
         var history = mock(StockTransactionRepository.class);
         var publisher = mock(ApplicationEventPublisher.class);
+        var supplier = mock(com.syncstock.inventory.client.SupplierClient.class);
+        when(supplier.requireActive(1)).thenReturn(new com.syncstock.inventory.client.SupplierClient.Supplier(1, "Supplier", true));
         var service = new InventoryService(products, imports, exports, history,
-                mock(ImportOutbox.class), publisher, mock(PlatformTransactionManager.class), mock(ReceiptIdempotencyService.class));
+                mock(ImportOutbox.class), publisher, mock(PlatformTransactionManager.class), mock(ReceiptIdempotencyService.class), supplier);
         when(products.findById(1)).thenReturn(Optional.of(Product.builder().id(1).stock(20).build()));
         when(imports.save(any())).thenAnswer(i -> { ImportReceipt r = i.getArgument(0); r.setId(1); return r; });
         when(exports.save(any())).thenAnswer(i -> { ExportReceipt r = i.getArgument(0); r.setId(2); return r; });
-        var item = StockItemRequest.builder().productId(1).quantity(1).build();
+        var item = StockItemRequest.builder().productId(1).quantity(1).price(java.math.BigDecimal.ZERO).build();
         try (var time = mockStatic(BusinessTime.class)) {
             // A second read would cross the date boundary: each receipt must only read once.
             time.when(BusinessTime::now).thenReturn(expected, expected.plusSeconds(1));

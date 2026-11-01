@@ -1,11 +1,13 @@
 ﻿import React, { useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { importPriceText } from './importPrice';
 
-export default function AddStockItemForm({ products = [], isLoading, onAdd, onClose }) {
+export default function AddStockItemForm({ products = [], isLoading, onAdd, onClose, validateImportPrice = false }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [quantity, setQuantity] = useState(1);
-  const [importPrice, setImportPrice] = useState(0);
+  const [importPrice, setImportPrice] = useState(validateImportPrice ? '' : 0);
+  const [priceError, setPriceError] = useState('');
 
   const filteredProducts = useMemo(() => {
     if (!Array.isArray(products)) return [];
@@ -22,13 +24,18 @@ export default function AddStockItemForm({ products = [], isLoading, onAdd, onCl
 
     if (!selectedProduct) return;
 
+    if (validateImportPrice) {
+      try { importPriceText(importPrice); }
+      catch (error) { setPriceError(error.message); return; }
+    }
+
     onAdd({
       productId: selectedProduct.id,
       sku: `SP-${selectedProduct.id}`,
       name: selectedProduct.name,
       category: selectedProduct.category,
       quantity: Math.max(1, quantity),
-      importPrice: Math.max(0, importPrice)
+      importPrice: validateImportPrice ? importPriceText(importPrice) : Math.max(0, importPrice)
     });
   };
 
@@ -84,12 +91,17 @@ export default function AddStockItemForm({ products = [], isLoading, onAdd, onCl
           <div>
             <label className="text-sm font-bold text-slate-600">Đơn giá nhập (đ)</label>
             <input
-              type="number"
+              type={validateImportPrice ? 'text' : 'number'}
+              inputMode="decimal"
               min="0"
               value={importPrice}
-              onChange={(e) => setImportPrice(parseInt(e.target.value, 10) || 0)}
+              onChange={(e) => {
+                setImportPrice(validateImportPrice ? e.target.value : (parseInt(e.target.value, 10) || 0));
+                setPriceError('');
+              }}
               className="w-full h-12 px-4 bg-slate-50 border border-slate-200 rounded-xl font-bold"
             />
+            {priceError && <p role="alert" className="text-sm text-red-600">{priceError}</p>}
           </div>
         </div>
       )}

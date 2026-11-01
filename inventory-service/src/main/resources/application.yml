@@ -41,6 +41,9 @@ spring:
 file:
   upload-dir: ${UPLOAD_DIR:uploads/images}
 
+supplier:
+  service-url: ${SUPPLIER_SERVICE_URL:http://localhost:8083}
+
 jwt:
   secret: ${JWT_SECRET}
   issuer: ${JWT_ISSUER:QuanLyKho.AuthService}

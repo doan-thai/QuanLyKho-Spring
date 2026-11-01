@@ -61,6 +61,13 @@ class AfterCommitEventPublishingIntegrationTest {
         registry.add("spring.flyway.enabled", () -> "true");
     }
 
+    @org.springframework.boot.test.mock.mockito.MockBean
+    com.syncstock.inventory.client.SupplierClient supplierClient;
+    @org.junit.jupiter.api.BeforeEach
+    void supplierAvailable() {
+        org.mockito.Mockito.when(supplierClient.requireActive(42)).thenReturn(
+                new com.syncstock.inventory.client.SupplierClient.Supplier(42, "Supplier", true));
+    }
     @Autowired
     private InventoryService inventoryService;
 

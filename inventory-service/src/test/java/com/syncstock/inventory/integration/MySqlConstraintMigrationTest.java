@@ -34,6 +34,14 @@ class MySqlConstraintMigrationTest {
     }
 
     @Test
+    void snapshotMigrationPreservesLegacyReceiptWithoutInventingHistoricalName() {
+        jdbc.update("INSERT INTO import_receipts(code,import_date,supplier_id) VALUES ('OLD-RECEIPT',NOW(),7)");
+        flyway("latest").migrate();
+        assertEquals(7, jdbc.queryForObject("SELECT supplier_id FROM import_receipts WHERE code='OLD-RECEIPT'", Integer.class));
+        assertNull(jdbc.queryForObject("SELECT supplier_name_snapshot FROM import_receipts WHERE code='OLD-RECEIPT'", String.class));
+    }
+
+    @Test
     void constraintsRejectNegativeStockAndDuplicateCodesAndKeepLegacyData() {
         flyway("latest").migrate();
         var rejectedStock = assertThrows(org.springframework.jdbc.UncategorizedSQLException.class,

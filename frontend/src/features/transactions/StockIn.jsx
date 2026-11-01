@@ -11,6 +11,7 @@ import { stockService, pendingReceipt } from "../../services/stockService";
 import { productService } from "../../services/productService";
 import { supplierService } from "../../services/supplierService";
 import PrintTicketModal from "./PrintTicketModal";
+import { importPriceText, importLineCents, formatImportCents } from './importPrice';
 
 const generateTicketCode = (prefix) => {
     const now = warehouseNow();
@@ -115,10 +116,10 @@ export default function StockIn() {
         setItems(items.filter((item) => item.tempId !== id));
     };
 
-    const totalInvoice = items.reduce(
-        (sum, item) => sum + item.quantity * item.importPrice,
-        0,
-    );
+    const totalInvoice = items.reduce((sum, item) => {
+        const amount = importLineCents(item.importPrice, item.quantity);
+        return sum === null || amount === null ? null : sum + amount;
+    }, 0n);
 
     const createTicketMutation = useMutation({
         mutationFn: (newTicket) => stockService.createInwardTicket(newTicket, draftId.current),
@@ -188,11 +189,17 @@ export default function StockIn() {
             return;
         }
 
-        const formattedItems = items.map((item) => ({
-            productId: item.productId,
-            quantity: item.quantity,
-            price: Math.max(0, Number(item.importPrice) || 0),
-        }));
+        let formattedItems;
+        try {
+            formattedItems = items.map((item) => ({
+                productId: item.productId,
+                quantity: item.quantity,
+                price: importPriceText(item.importPrice),
+            }));
+        } catch (error) {
+            toast.warning(error.message);
+            return;
+        }
 
         try {
             localStorage.setItem(DRAFT_KEY, JSON.stringify({ draftId: draftId.current, items, supplier, importDate, note, ticketCode: codeForSubmit }));
@@ -297,7 +304,7 @@ export default function StockIn() {
                                         <option value="">
                                             Chọn đối tác...
                                         </option>
-                                        {suppliers.map((sup) => (
+                                        {suppliers.filter(sup => sup.isActive === true).map((sup) => (
                                             <option key={sup.id} value={sup.id}>
                                                 {sup.name}
                                             </option>
@@ -353,7 +360,7 @@ export default function StockIn() {
                             Tổng giá trị nhập kho
                         </p>
                         <h4 className="text-4xl font-black mb-6 truncate">
-                            {totalInvoice.toLocaleString()}{" "}
+                            {formatImportCents(totalInvoice)}{" "}
                             <span className="text-xl font-medium opacity-60">
                                 đ
                             </span>
@@ -461,31 +468,22 @@ export default function StockIn() {
                                                 </td>
                                                 <td className="px-8 py-6 text-right">
                                                     <Input
-                                                        type="number"
+                                                        type="text"
+                                                        inputMode="decimal"
                                                         min="0"
                                                         value={item.importPrice}
                                                         onChange={(e) =>
                                                             updateItem(
                                                                 item.tempId,
                                                                 "importPrice",
-                                                                Math.max(
-                                                                    0,
-                                                                    parseInt(
-                                                                        e.target
-                                                                            .value,
-                                                                        10,
-                                                                    ) || 0,
-                                                                ),
+                                                                e.target.value,
                                                             )
                                                         }
                                                         className="w-32 h-10 ml-auto text-right bg-surface-container-low border-outline-variant/30 focus-visible:ring-primary font-medium text-slate-700 text-base shadow-sm"
                                                     />
                                                 </td>
                                                 <td className="px-8 py-6 text-right font-bold text-primary whitespace-nowrap">
-                                                    {(
-                                                        item.quantity *
-                                                        item.importPrice
-                                                    ).toLocaleString()}{" "}
+                                                    {formatImportCents(importLineCents(item.importPrice, item.quantity))}{" "}
                                                     đ
                                                 </td>
                                                 <td className="px-8 py-6 text-right">
@@ -552,6 +550,7 @@ export default function StockIn() {
                 title="Lựa chọn sản phẩm nhập kho"
             >
                 <AddStockItemForm
+                    validateImportPrice
                     products={products}
                     isLoading={isProductsLoading}
                     onAdd={handleAddItemToList}

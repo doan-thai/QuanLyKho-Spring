@@ -20,14 +20,21 @@ import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 abstract class ReceiptIdempotencyContract {
+    @org.springframework.boot.test.mock.mockito.MockBean
+    com.syncstock.inventory.client.SupplierClient supplierClient;
+    @org.junit.jupiter.api.BeforeEach
+    void supplierAvailable() {
+        org.mockito.Mockito.when(supplierClient.requireActive(1)).thenReturn(
+                new com.syncstock.inventory.client.SupplierClient.Supplier(1, "Supplier", true));
+    }
     @Autowired InventoryService service;
     @Autowired ProductRepository products;
     @Autowired JdbcTemplate jdbc;
 
     private ReceiptResponse submit(boolean inward, String key, Product product, int quantity) {
-        var items = List.of(StockItemRequest.builder().productId(product.getId()).quantity(quantity).build());
+        var items = List.of(StockItemRequest.builder().productId(product.getId()).quantity(quantity).price(java.math.BigDecimal.ZERO).build());
         return inward
-                ? service.importStock(ImportRequest.builder().items(items).build(), 123, key)
+                ? service.importStock(ImportRequest.builder().supplierId(1).items(items).build(), 123, key)
                 : service.exportStock(ExportRequest.builder().items(items).build(), 123, key);
     }
 
@@ -114,8 +121,8 @@ abstract class ReceiptIdempotencyContract {
                 java.sql.Timestamp.from(java.time.Instant.now().minusSeconds(1)), key);
         assertNotEquals(first.getReceiptId(), submit(inward, key, product, 1).getReceiptId());
         // The same key is also independent for another authenticated user and operation.
-        var request = ImportRequest.builder().items(List.of(StockItemRequest.builder()
-                .productId(product.getId()).quantity(1).build())).build();
+        var request = ImportRequest.builder().supplierId(1).items(List.of(StockItemRequest.builder()
+                .productId(product.getId()).quantity(1).price(java.math.BigDecimal.ZERO).build())).build();
         assertNotNull(service.importStock(request, 124, key).getReceiptId());
         assertNotNull(submit(!inward, key, product, 1).getReceiptId());
         assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM receipt_idempotency WHERE idempotency_key=?", Integer.class, key));
@@ -126,10 +133,10 @@ abstract class ReceiptIdempotencyContract {
     void laterItemFailureRollsBackReceiptStockHistoryAndKey(boolean inward) {
         Product product = product();
         String key = UUID.randomUUID().toString(), code = "rollback-" + UUID.randomUUID();
-        var items = List.of(StockItemRequest.builder().productId(product.getId()).quantity(2).build(),
-                StockItemRequest.builder().productId(Integer.MAX_VALUE).quantity(1).build());
+        var items = List.of(StockItemRequest.builder().productId(product.getId()).quantity(2).price(java.math.BigDecimal.ZERO).build(),
+                StockItemRequest.builder().productId(Integer.MAX_VALUE).quantity(1).price(java.math.BigDecimal.ZERO).build());
         assertThrows(ResponseStatusException.class, () -> {
-            if (inward) service.importStock(ImportRequest.builder().code(code).items(items).build(), 123, key);
+            if (inward) service.importStock(ImportRequest.builder().supplierId(1).code(code).items(items).build(), 123, key);
             else service.exportStock(ExportRequest.builder().code(code).items(items).build(), 123, key);
         });
         assertEquals(100, products.findById(product.getId()).orElseThrow().getStock());
