@@ -41,10 +41,14 @@ class ChatControllerTest {
     @MockBean
     private AiService aiService;
 
+    @MockBean
+    private com.syncstock.common.security.SessionTokenValidator sessions;
+
     private String validToken;
 
     @BeforeEach
     void setUp() {
+        when(sessions.isActive(any(), any())).thenReturn(true);
         validToken = "Bearer " + jwtUtils.generateToken(1, "testuser", SecurityConstants.ROLE_THUKHO);
     }
 

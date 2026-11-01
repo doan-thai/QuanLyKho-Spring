@@ -29,6 +29,21 @@ import java.util.List;
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtUtils jwtUtils;
+    private final SessionTokenValidator sessionTokenValidator;
+
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        if (!"POST".equals(request.getMethod())) {
+            return false;
+        }
+        return switch (request.getServletPath()) {
+            // These public auth controllers handle credentials themselves. In particular,
+            // logout must remain idempotent for expired/already revoked tokens.
+            case "/api/auth/login", "/api/auth/register", "/api/auth/logout",
+                 "/internal/auth/session-check" -> true;
+            default -> false;
+        };
+    }
 
     @Override
     protected void doFilterInternal(
@@ -41,6 +56,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (token != null && !token.isBlank()) {
             try {
                 Claims claims = jwtUtils.getClaims(token);
+                if (claims.getId() == null || claims.getExpiration() == null
+                        || claims.get("tokenVersion", Long.class) == null
+                        || !sessionTokenValidator.isActive(token, claims)) {
+                    SecurityContextHolder.clearContext();
+                    sendUnauthorizedResponse(response);
+                    return;
+                }
 
                 String username = claims.get(SecurityConstants.CLAIM_USERNAME, String.class);
                 if (username == null || username.isBlank()) {
@@ -79,11 +101,21 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 SecurityContextHolder.getContext().setAuthentication(authentication);
                 log.debug("Authenticated user: '{}' with role: '{}'", username, role);
             } catch (ExpiredJwtException ex) {
-                log.warn("JWT token expired: {}", ex.getMessage());
+                SecurityContextHolder.clearContext();
+                log.debug("JWT token expired");
                 sendUnauthorizedResponse(response);
                 return;
-            } catch (JwtException ex) {
-                log.warn("Invalid JWT token: {}", ex.getMessage());
+            } catch (SessionValidationUnavailableException | org.springframework.dao.DataAccessException
+                     | org.springframework.transaction.TransactionException ex) {
+                SecurityContextHolder.clearContext();
+                response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+                response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+                response.getWriter().write("{\"message\":\"Không thể kiểm tra phiên làm việc. Vui lòng thử lại.\"}");
+                return;
+            } catch (JwtException | IllegalArgumentException ex) {
+                SecurityContextHolder.clearContext();
+                log.debug("Invalid JWT token");
                 sendUnauthorizedResponse(response);
                 return;
             }

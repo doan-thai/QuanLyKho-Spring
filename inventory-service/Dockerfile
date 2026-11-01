@@ -22,6 +22,7 @@ RUN mvn clean package -pl common-lib,inventory-service -am -DskipTests
 # Stage 2: Runtime stage
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
+ENV AUTH_SERVICE_URL=http://auth-service:8080
 
 # Create non-root user and directory for uploaded images
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup && \

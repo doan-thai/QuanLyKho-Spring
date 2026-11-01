@@ -210,7 +210,8 @@ class AuthServiceTest {
 
         when(userRepository.findByUsername("admin")).thenReturn(Optional.of(sampleUser));
         when(passwordEncoder.matches("correctpass", "encodedPassword")).thenReturn(true);
-        when(jwtUtils.generateToken(1, "admin", "Admin")).thenReturn("mock-jwt-token");
+        when(jwtUtils.generateToken(1, "admin", "Admin", 0L)).thenReturn("mock-jwt-token");
+        when(jwtUtils.getExpirationMs()).thenReturn(3600000L);
 
         LoginRequest request = LoginRequest.builder()
                 .username("admin")
@@ -256,7 +257,8 @@ class AuthServiceTest {
 
         when(userRepository.findByUsername("admin")).thenReturn(Optional.of(sampleUser));
         when(passwordEncoder.matches("correctpass", "encodedPassword")).thenReturn(true);
-        when(jwtUtils.generateToken(1, "admin", "Admin")).thenReturn("mock-jwt-token");
+        when(jwtUtils.generateToken(1, "admin", "Admin", 0L)).thenReturn("mock-jwt-token");
+        when(jwtUtils.getExpirationMs()).thenReturn(3600000L);
 
         LoginRequest request = LoginRequest.builder()
                 .username("admin")

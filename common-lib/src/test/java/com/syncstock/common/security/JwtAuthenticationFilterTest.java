@@ -33,7 +33,7 @@ class JwtAuthenticationFilterTest {
                 SecurityConstants.DEFAULT_AUDIENCE,
                 3600000L
         );
-        filter = new JwtAuthenticationFilter(jwtUtils);
+        filter = new JwtAuthenticationFilter(jwtUtils, (token, claims) -> true);
     }
 
     @AfterEach
@@ -202,6 +202,8 @@ class JwtAuthenticationFilterTest {
     void missingRoleClaim_ShouldAuthenticateWithEmptyAuthorities() throws ServletException, IOException {
         Date now = new Date();
         String tokenWithoutRole = Jwts.builder()
+                .id(java.util.UUID.randomUUID().toString())
+                .claim("tokenVersion", 0L)
                 .subject("userNoRole")
                 .issuer(SecurityConstants.DEFAULT_ISSUER)
                 .audience().add(SecurityConstants.DEFAULT_AUDIENCE).and()

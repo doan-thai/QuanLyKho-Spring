@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class FlywayMigrationTest {
 
     @Test
-    @DisplayName("Flyway executes V1 and V2 on clean schema")
+    @DisplayName("Flyway executes V1 through V3 on clean schema")
     void testFlywayMigrationCleanDb() throws Exception {
         JdbcDataSource ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:auth_flyway_test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
@@ -33,7 +33,7 @@ class FlywayMigrationTest {
         flyway.clean();
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(2, result.migrationsExecuted);
+        assertEquals(3, result.migrationsExecuted);
 
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement();
@@ -50,7 +50,7 @@ class FlywayMigrationTest {
     }
 
     @Test
-    @DisplayName("Flyway baselineOnMigrate skips V1 and applies V2 to existing schema")
+    @DisplayName("Flyway baselineOnMigrate skips V1 and applies V2/V3 preserving legacy credentials")
     void testFlywayBaselineOnMigrateExistingDb() throws Exception {
         JdbcDataSource ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:auth_baseline_test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
@@ -73,8 +73,14 @@ class FlywayMigrationTest {
 
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        // V1 is baselined; V2 must still install the bootstrap lock.
-        assertEquals(1, result.migrationsExecuted);
+        // V1 is baselined; later migrations install the lock and session policy.
+        assertEquals(2, result.migrationsExecuted);
+        try (Connection conn = ds.getConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT password_hash, token_version FROM users WHERE username = 'existing_user'")) {
+            assertTrue(rs.next());
+            assertEquals("hash", rs.getString("password_hash"));
+            assertEquals(0L, rs.getLong("token_version"));
+        }
 
         // Data should still be preserved
         try (Connection conn = ds.getConnection();

@@ -5,6 +5,12 @@ import com.syncstock.common.security.JwtAuthenticationFilter;
 import com.syncstock.common.security.JwtUtils;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Bean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.beans.factory.annotation.Value;
+import com.syncstock.common.security.SessionTokenValidator;
+import com.syncstock.common.security.CachedSessionTokenValidator;
+import com.syncstock.common.security.RemoteSessionStatusClient;
 
 /**
  * Auto-Configuration cho common-lib.
@@ -16,7 +22,10 @@ import org.springframework.context.annotation.Import;
 @AutoConfiguration
 @Import({JwtUtils.class, JwtAuthenticationFilter.class, GlobalExceptionHandler.class})
 public class CommonAutoConfiguration {
-    // Không cần khai báo @Bean ở đây.
-    // @Import đăng ký các class trực tiếp như Spring-managed components,
-    // cho phép @Value và @Autowired trong JwtUtils hoạt động đầy đủ.
+    @Bean
+    @ConditionalOnMissingBean(SessionTokenValidator.class)
+    public SessionTokenValidator sessionTokenValidator(JwtUtils jwt,
+            @Value("${services.auth.url:${AUTH_SERVICE_URL:http://localhost:5001}}") String authUrl) {
+        return new CachedSessionTokenValidator(new RemoteSessionStatusClient(authUrl, jwt)::isActive);
+    }
 }

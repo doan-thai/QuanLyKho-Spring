@@ -163,6 +163,38 @@ class AdminBootstrapTransactionTest {
         assertEquals(2, users.findByRoleOrderByUsernameAsc("Admin").size());
     }
 
+    @Test void sessionVersionAndLogoutAreDurableInMySql() {
+        users.deleteAll();
+        var jwt = new JwtUtils("MySqlSessionRegressionSecretAtLeast32Bytes", "test", "test", 3600000);
+        var encoder = mock(PasswordEncoder.class);
+        var management = new com.syncstock.auth.service.UserService(users, encoder);
+        var validator = new com.syncstock.auth.service.AuthSessionTokenValidator(users, jdbc);
+        var otherReplica = new com.syncstock.auth.service.AuthSessionTokenValidator(users, jdbc);
+        var transactions = new TransactionTemplate(manager);
+        User user = users.saveAndFlush(User.builder().username("session-user").passwordHash("unchanged-legacy-hash")
+                .role("ThuKho").isActive(true).build());
+        String old = jwt.generateToken(user.getId(), user.getUsername(), user.getRole(), user.getTokenVersion());
+        assertTrue(validator.isActive(old, jwt.getClaims(old)));
+        transactions.executeWithoutResult(tx -> management.updateRole(user.getId(), new com.syncstock.auth.dto.UpdateRoleRequest("KeToan")));
+        assertEquals(1L, users.findById(user.getId()).orElseThrow().getTokenVersion());
+        assertFalse(otherReplica.isActive(old, jwt.getClaims(old)));
+        transactions.executeWithoutResult(tx -> management.updateStatus(user.getId(), new com.syncstock.auth.dto.UpdateStatusRequest(false), -1));
+        transactions.executeWithoutResult(tx -> management.updateStatus(user.getId(), new com.syncstock.auth.dto.UpdateStatusRequest(true), -1));
+        User current = users.findById(user.getId()).orElseThrow();
+        assertEquals(3L, current.getTokenVersion());
+        assertEquals("unchanged-legacy-hash", current.getPasswordHash());
+        String fresh = jwt.generateToken(current.getId(), current.getUsername(), current.getRole(), current.getTokenVersion());
+        assertTrue(otherReplica.isActive(fresh, jwt.getClaims(fresh)));
+        var service = new AuthService(jdbc, users, encoder, jwt);
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader("Authorization", "Bearer " + fresh);
+        transactions.executeWithoutResult(tx -> service.logout(request, new org.springframework.mock.web.MockHttpServletResponse()));
+        transactions.executeWithoutResult(tx -> service.logout(request, new org.springframework.mock.web.MockHttpServletResponse()));
+        assertFalse(otherReplica.isActive(fresh, jwt.getClaims(fresh)));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM revoked_tokens WHERE jti = ?", Integer.class,
+                jwt.getClaims(fresh).getId()));
+    }
+
     private static void await(CountDownLatch latch) {
         try { assertTrue(latch.await(10, TimeUnit.SECONDS)); }
         catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new AssertionError(e); }

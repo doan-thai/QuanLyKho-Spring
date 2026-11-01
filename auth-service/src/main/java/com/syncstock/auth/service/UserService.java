@@ -52,7 +52,7 @@ public class UserService {
             throw new AppException(HttpStatus.BAD_REQUEST, "Chỉ được phép tạo tài khoản với vai trò ThuKho hoặc KeToan.");
         }
 
-        String passwordHash = passwordEncoder.encode(request.getPassword().trim());
+        String passwordHash = passwordEncoder.encode(request.getPassword());
 
         User user = User.builder()
                 .username(username)

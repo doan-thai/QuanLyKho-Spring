@@ -46,12 +46,16 @@ class ReportControllerTest {
     @MockBean
     private ReportService reportService;
 
+    @MockBean
+    private com.syncstock.common.security.SessionTokenValidator sessions;
+
     private String adminToken;
     private String keToanToken;
     private String thuKhoToken;
 
     @BeforeEach
     void setUp() {
+        when(sessions.isActive(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         adminToken = "Bearer " + jwtUtils.generateToken(1, "admin", SecurityConstants.ROLE_ADMIN);
         keToanToken = "Bearer " + jwtUtils.generateToken(2, "ketoan", SecurityConstants.ROLE_KETOAN);
         thuKhoToken = "Bearer " + jwtUtils.generateToken(3, "thukho", SecurityConstants.ROLE_THUKHO);

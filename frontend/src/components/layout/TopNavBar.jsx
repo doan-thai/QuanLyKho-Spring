@@ -1,17 +1,19 @@
 import React, { useState, useRef, useEffect } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
-import useAuthStore from "../../lib/authStore"; // Sếp nhớ import store vào nhé!
+import { logoutSession } from "../../services/sessionService";
+import { toast } from "sonner";
 
 export default function TopNavBar() {
     const [isOpen, setIsOpen] = useState(false);
     const menuRef = useRef(null); // Để bắt sự kiện click ra ngoài
     
     const navigate = useNavigate();
-    const logout = useAuthStore((state) => state.logout); // Lấy hàm logout
 
-    const handleLogout = () => {
+    const handleLogout = async () => {
         setIsOpen(false);
-        logout(); // Xóa sạch token thật trong máy
+        if (!await logoutSession()) {
+            toast.warning("Đã đăng xuất trên trình duyệt, nhưng chưa xác nhận thu hồi phiên trên máy chủ.");
+        }
         navigate("/login"); 
     };
 

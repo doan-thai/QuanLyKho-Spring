@@ -58,6 +58,8 @@ public class SecurityConfig {
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
                 )
                 .authorizeHttpRequests(auth -> auth
+                        // Controller verifies a short-lived proof with a separate service audience.
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/internal/auth/session-check").permitAll()
                         .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/logout").permitAll()
                         .requestMatchers("/actuator/**").permitAll()
                         .requestMatchers("/api/auth/users/**").hasAuthority(SecurityConstants.ROLE_ADMIN)

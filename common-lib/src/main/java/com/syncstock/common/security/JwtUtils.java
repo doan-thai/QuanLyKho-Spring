@@ -52,10 +52,15 @@ public class JwtUtils {
     }
 
     public String generateToken(Integer userId, String username, String role) {
+        return generateToken(userId, username, role, 0L);
+    }
+
+    public String generateToken(Integer userId, String username, String role, long tokenVersion) {
         Date now = new Date();
         Date expiryDate = new Date(now.getTime() + expirationMs);
 
         return Jwts.builder()
+                .id(java.util.UUID.randomUUID().toString())
                 .subject(username)
                 .issuer(issuer)
                 .audience().add(audience).and()
@@ -65,8 +70,23 @@ public class JwtUtils {
                 .claim(SecurityConstants.CLAIM_USERNAME, username)
                 .claim(SecurityConstants.CLAIM_UNIQUE_NAME, username)
                 .claim(SecurityConstants.CLAIM_ROLE, role)
+                .claim("tokenVersion", tokenVersion)
                 .signWith(getSigningKey())
                 .compact();
+    }
+
+    /** Separate audience prevents a user access token from acting as service credentials. */
+    public String generateSessionCheckProof() {
+        Date now = new Date();
+        return Jwts.builder().issuer(issuer).audience().add("syncstock-session-check").and()
+                .issuedAt(now).expiration(new Date(now.getTime() + 10_000))
+                .claim("purpose", "session-check").signWith(getSigningKey()).compact();
+    }
+
+    public void verifySessionCheckProof(String proof) {
+        Jwts.parser().verifyWith(getSigningKey()).requireIssuer(issuer)
+                .requireAudience("syncstock-session-check").require("purpose", "session-check")
+                .build().parseSignedClaims(proof);
     }
 
     public Claims getClaims(String token) {
@@ -91,7 +111,7 @@ public class JwtUtils {
             getClaims(token);
             return true;
         } catch (JwtException | IllegalArgumentException ex) {
-            log.warn("Invalid JWT token: {}", ex.getMessage());
+            log.warn("Invalid JWT token");
             return false;
         }
     }

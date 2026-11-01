@@ -24,6 +24,7 @@ public class RegisterRequest {
             regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).*$",
             message = "Mật khẩu phải chứa ít nhất một chữ hoa, một chữ thường và một chữ số"
     )
+    @com.syncstock.common.security.Utf8Password
     private String password;
 
     private String role;

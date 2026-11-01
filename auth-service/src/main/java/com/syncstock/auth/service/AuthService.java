@@ -82,7 +82,7 @@ public class AuthService {
             role = SecurityConstants.ROLE_THUKHO;
         }
 
-        String passwordHash = passwordEncoder.encode(request.getPassword().trim());
+        String passwordHash = passwordEncoder.encode(request.getPassword());
 
         User user = User.builder()
                 .username(username)
@@ -132,12 +132,12 @@ public class AuthService {
         // Đăng nhập thành công → xóa bộ đếm thất bại
         resetFailedLoginCount(username);
 
-        String token = jwtUtils.generateToken(user.getId(), user.getUsername(), user.getRole());
+        String token = jwtUtils.generateToken(user.getId(), user.getUsername(), user.getRole(), user.getTokenVersion());
 
         ResponseCookie cookie = ResponseCookie.from(SecurityConstants.COOKIE_NAME, token)
                 .httpOnly(true)
                 .path("/")
-                .maxAge(Duration.ofMinutes(60))
+                .maxAge(Duration.ofMillis(jwtUtils.getExpirationMs()))
                 .sameSite("Lax")
                 .secure(cookieSecure)
                 .build();
@@ -147,7 +147,18 @@ public class AuthService {
         return ResponseEntity.ok(new LoginResponse(token, user.getUsername(), user.getRole(), 0));
     }
 
+    @Transactional
     public void logout(HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        revokeIfValid(jwtUtils.extractToken(httpRequest));
+        // Clear/revoke the browser cookie as well when it differs from the Bearer token.
+        if (httpRequest.getCookies() != null) {
+            for (jakarta.servlet.http.Cookie cookie : httpRequest.getCookies()) {
+                if (SecurityConstants.COOKIE_NAME.equals(cookie.getName())) {
+                    revokeIfValid(cookie.getValue());
+                }
+            }
+        }
+        jdbcTemplate.update("DELETE FROM revoked_tokens WHERE expires_at_ms < ?", System.currentTimeMillis());
         ResponseCookie cookie = ResponseCookie.from(SecurityConstants.COOKIE_NAME, "")
                 .httpOnly(true)
                 .path("/")
@@ -156,6 +167,23 @@ public class AuthService {
                 .secure(cookieSecure)
                 .build();
         httpResponse.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+    }
+
+    private void revokeIfValid(String token) {
+        if (token == null || token.isBlank()) {
+            return;
+        }
+        io.jsonwebtoken.Claims claims;
+        try {
+            claims = jwtUtils.getClaims(token);
+        } catch (io.jsonwebtoken.JwtException | IllegalArgumentException ex) {
+            return; // Invalid/expired credentials do not prevent browser logout.
+        }
+        if (claims.getId() != null && claims.getExpiration() != null) {
+            jdbcTemplate.update("INSERT INTO revoked_tokens (jti, expires_at_ms) VALUES (?, ?) "
+                            + "ON DUPLICATE KEY UPDATE expires_at_ms = expires_at_ms",
+                    claims.getId(), claims.getExpiration().getTime());
+        }
     }
 
     // ─────────────────────────── Internal helpers ───────────────────────────
