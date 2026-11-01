@@ -43,7 +43,7 @@ class SupplierTimeTest {
         when(suppliers.save(any())).thenAnswer(i -> i.getArgument(0));
         try (var time = mockStatic(BusinessTime.class)) {
             time.when(BusinessTime::now).thenReturn(expected);
-            var service = new SupplierService(suppliers, mock(InventoryAnalyticsClient.class));
+            var service = new SupplierService(suppliers);
             var created = service.create(SupplierUpsertRequest.builder().name("Supplier").phone("0900000000").build());
             assertEquals(expected, created.getCreatedAt());
             var entity = SupplierInfo.builder().build();

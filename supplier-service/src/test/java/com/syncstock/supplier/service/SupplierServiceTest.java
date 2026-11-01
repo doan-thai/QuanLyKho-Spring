@@ -2,7 +2,6 @@ package com.syncstock.supplier.service;
 
 import com.syncstock.common.dto.PagedResult;
 import com.syncstock.supplier.client.InventoryAnalyticsClient;
-import com.syncstock.supplier.dto.InventoryHistoryDto;
 import com.syncstock.supplier.dto.SupplierAnalyticsDto;
 import com.syncstock.supplier.dto.SupplierUpsertRequest;
 import com.syncstock.supplier.entity.SupplierInfo;
@@ -182,40 +181,13 @@ class SupplierServiceTest {
     @DisplayName("getAnalytics: Tính toán chính xác totalTransactions, totalImportValue và reliabilityScore (không saveAll vào DB)")
     void getAnalytics_ShouldCalculateReliabilityScoreProperly() {
         LocalDateTime recentDate = LocalDateTime.now().minusDays(5);
-        List<InventoryHistoryDto> mockHistory = List.of(
-                InventoryHistoryDto.builder()
-                        .id(101)
-                        .supplierId(1)
-                        .type("IMPORT")
-                        .quantity(10)
-                        .unitPrice(BigDecimal.valueOf(10_000_000))
-                        .totalAmount(BigDecimal.valueOf(100_000_000))
-                        .transactionDate(recentDate)
-                        .build(),
-                InventoryHistoryDto.builder()
-                        .id(102)
-                        .supplierId(1)
-                        .type("IMPORT")
-                        .quantity(5)
-                        .unitPrice(BigDecimal.valueOf(2_000_000))
-                        .totalAmount(BigDecimal.valueOf(10_000_000))
-                        .transactionDate(recentDate)
-                        .build(),
-                InventoryHistoryDto.builder()
-                        .id(103)
-                        .supplierId(1)
-                        .type("EXPORT") // EXPORT should be filtered out
-                        .quantity(2)
-                        .unitPrice(BigDecimal.valueOf(5_000_000))
-                        .totalAmount(BigDecimal.valueOf(10_000_000))
-                        .transactionDate(recentDate)
-                        .build()
-        );
-
-        when(inventoryAnalyticsClient.getHistory(1000, "Bearer token123")).thenReturn(mockHistory);
+        supplier1.setTotalTransactions(2);
+        supplier1.setTotalImportValue(BigDecimal.valueOf(110_000_000));
+        supplier1.setLastTransactionAt(recentDate);
+        supplier1.setReliabilityScore(BigDecimal.ZERO); // Stored score must not be reused.
         when(supplierRepository.findAllByOrderByNameAsc()).thenReturn(List.of(supplier1, supplier2));
 
-        List<SupplierAnalyticsDto> result = supplierService.getAnalytics(1000, "Bearer token123");
+        List<SupplierAnalyticsDto> result = supplierService.getAnalytics(1, "Bearer token123");
 
         assertNotNull(result);
         assertEquals(2, result.size());
@@ -236,7 +208,9 @@ class SupplierServiceTest {
         assertNull(s2.getLastTransactionAt());
         assertEquals(new BigDecimal("25.00"), s2.getReliabilityScore());
 
-        // C-08: Ensure saveAll is NEVER called!
+        verifyNoInteractions(inventoryAnalyticsClient);
+        assertEquals(result, supplierService.getAnalytics(1000, null));
+        // Analytics is read-only.
         verify(supplierRepository, never()).saveAll(any());
     }
 }

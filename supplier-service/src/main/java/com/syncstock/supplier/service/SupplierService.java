@@ -2,8 +2,6 @@ package com.syncstock.supplier.service;
 
 import com.syncstock.common.time.BusinessTime;
 import com.syncstock.common.dto.PagedResult;
-import com.syncstock.supplier.client.InventoryAnalyticsClient;
-import com.syncstock.supplier.dto.InventoryHistoryDto;
 import com.syncstock.supplier.dto.SupplierAnalyticsDto;
 import com.syncstock.supplier.dto.SupplierUpsertRequest;
 import com.syncstock.supplier.entity.SupplierInfo;
@@ -19,14 +17,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -34,7 +26,6 @@ import java.util.stream.Collectors;
 public class SupplierService {
 
     private final SupplierRepository supplierRepository;
-    private final InventoryAnalyticsClient inventoryAnalyticsClient;
 
     @Transactional(readOnly = true)
     public PagedResult<SupplierInfo> getAll(String search, int pageNumber, int pageSize) {
@@ -129,117 +120,24 @@ public class SupplierService {
         log.info("Deleted supplier #{} - {}", id, supplier.getName());
     }
 
+    /** limit is retained for compatibility; totals cover all processed receipts. */
+    @Transactional(readOnly = true)
     public List<SupplierAnalyticsDto> getAnalytics(int limit, String bearerToken) {
-        int safeLimit = Math.clamp(limit, 1, 1000);
-        List<InventoryHistoryDto> history = inventoryAnalyticsClient.getHistory(safeLimit, bearerToken);
-
-        List<InventoryHistoryDto> importTransactions = history.stream()
-                .filter(item -> isImport(item) && item.getSupplierId() != null)
+        LocalDateTime asOf = BusinessTime.now();
+        return supplierRepository.findAllByOrderByNameAsc().stream()
+                .map(supplier -> SupplierAnalyticsDto.builder()
+                        .id(supplier.getId()).name(supplier.getName())
+                        .contactPerson(supplier.getContactPerson()).phone(supplier.getPhone())
+                        .email(supplier.getEmail()).address(supplier.getAddress())
+                        .isActive(supplier.getIsActive()).createdAt(supplier.getCreatedAt())
+                        .totalTransactions(supplier.getTotalTransactions())
+                        .totalImportValue(supplier.getTotalImportValue())
+                        .lastTransactionAt(supplier.getLastTransactionAt())
+                        .reliabilityScore(ReliabilityScore.calculate(supplier.getIsActive(),
+                                supplier.getTotalTransactions(), supplier.getTotalImportValue(),
+                                supplier.getLastTransactionAt(), asOf))
+                        .build())
                 .toList();
-
-        Map<Integer, List<InventoryHistoryDto>> grouped = importTransactions.stream()
-                .collect(Collectors.groupingBy(InventoryHistoryDto::getSupplierId));
-
-        List<SupplierInfo> suppliers = supplierRepository.findAllByOrderByNameAsc();
-        List<SupplierAnalyticsDto> analyticsList = new ArrayList<>(suppliers.size());
-
-        for (SupplierInfo supplier : suppliers) {
-            List<InventoryHistoryDto> supplierTxs = grouped.get(supplier.getId());
-
-            int count = 0;
-            BigDecimal totalValue = BigDecimal.ZERO;
-            LocalDateTime lastDate = null;
-            BigDecimal reliabilityScore;
-
-            if (supplierTxs == null || supplierTxs.isEmpty()) {
-                reliabilityScore = Boolean.TRUE.equals(supplier.getIsActive())
-                        ? new BigDecimal("50.00")
-                        : new BigDecimal("25.00");
-            } else {
-                count = supplierTxs.size();
-                totalValue = supplierTxs.stream()
-                        .map(this::resolveAmount)
-                        .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-                lastDate = supplierTxs.stream()
-                        .map(this::resolveDate)
-                        .filter(Objects::nonNull)
-                        .max(LocalDateTime::compareTo)
-                        .orElse(null);
-
-                reliabilityScore = calculateReliabilityScore(supplier, count, totalValue, lastDate);
-            }
-
-            SupplierAnalyticsDto dto = SupplierAnalyticsDto.builder()
-                    .id(supplier.getId())
-                    .name(supplier.getName())
-                    .contactPerson(supplier.getContactPerson())
-                    .phone(supplier.getPhone())
-                    .email(supplier.getEmail())
-                    .address(supplier.getAddress())
-                    .isActive(supplier.getIsActive())
-                    .createdAt(supplier.getCreatedAt())
-                    .totalTransactions(count)
-                    .totalImportValue(totalValue)
-                    .reliabilityScore(reliabilityScore)
-                    .lastTransactionAt(lastDate)
-                    .build();
-
-            analyticsList.add(dto);
-        }
-
-        log.info("Computed analytics in-memory for {} suppliers based on {} import transactions. (No DB write)",
-                analyticsList.size(), importTransactions.size());
-        return analyticsList;
-    }
-
-    private BigDecimal calculateReliabilityScore(SupplierInfo supplier, int count, BigDecimal totalValue, LocalDateTime lastDate) {
-        double ageDays = 0.0;
-        if (lastDate != null) {
-            long seconds = Duration.between(lastDate, BusinessTime.now()).getSeconds();
-            ageDays = Math.max(0.0, seconds / 86400.0);
-        }
-
-        double activityScore = Math.min(50.0, count * 2.0);
-        double totalValDouble = totalValue != null ? totalValue.doubleValue() : 0.0;
-        double valueScore = Math.min(30.0, (totalValDouble / 100_000_000.0) * 30.0);
-        double recencyScore = ageDays <= 30.0 ? 20.0 : (ageDays <= 90.0 ? 12.0 : 6.0);
-
-        double score = activityScore + valueScore + recencyScore;
-        if (Boolean.FALSE.equals(supplier.getIsActive())) {
-            score *= 0.5;
-        }
-
-        double clampedScore = Math.clamp(score, 0.0, 100.0);
-        return BigDecimal.valueOf(clampedScore).setScale(2, RoundingMode.HALF_UP);
-    }
-
-    private boolean isImport(InventoryHistoryDto item) {
-        String type = item.getType();
-        if (type == null || type.isBlank()) {
-            type = item.getTransactionType();
-        }
-        return type != null && type.toUpperCase().contains("IMPORT");
-    }
-
-    private LocalDateTime resolveDate(InventoryHistoryDto item) {
-        if (item.getDate() != null) {
-            return item.getDate();
-        }
-        return item.getTransactionDate();
-    }
-
-    private BigDecimal resolveAmount(InventoryHistoryDto item) {
-        if (item.getTotalAmount() != null && item.getTotalAmount().compareTo(BigDecimal.ZERO) > 0) {
-            return item.getTotalAmount();
-        }
-
-        if (item.getUnitPrice() != null && item.getQuantity() != null
-                && item.getUnitPrice().compareTo(BigDecimal.ZERO) > 0 && item.getQuantity() > 0) {
-            return item.getUnitPrice().multiply(BigDecimal.valueOf(item.getQuantity()));
-        }
-
-        return BigDecimal.ZERO;
     }
 
     private String normalizeField(String value) {

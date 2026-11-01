@@ -48,6 +48,7 @@ class SupplierAggregationIntegrationTest {
     void setup() {
         jdbc.execute("DROP TRIGGER IF EXISTS fail_marker");
         jdbc.update("DELETE FROM processed_events");
+        jdbc.update("DELETE FROM supplier_import_contributions");
         suppliers.deleteAll();
         supplier = suppliers.saveAndFlush(SupplierInfo.builder().name("Concurrency test")
                 .phone("0900000001").build());
@@ -91,6 +92,7 @@ class SupplierAggregationIntegrationTest {
         assertEquals(count, actual.getTotalTransactions());
         assertEquals(new BigDecimal("10.00").multiply(BigDecimal.valueOf(count)), actual.getTotalImportValue());
         assertEquals(count, jdbc.queryForObject("SELECT COUNT(*) FROM processed_events", Integer.class));
+        assertEquals(count, jdbc.queryForObject("SELECT COUNT(*) FROM supplier_import_contributions", Integer.class));
     }
 
     @Test void sameReceiptConcurrently() throws Exception {

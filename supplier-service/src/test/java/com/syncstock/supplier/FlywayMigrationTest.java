@@ -33,7 +33,7 @@ class FlywayMigrationTest {
         flyway.clean();
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(2, result.migrationsExecuted);
+        assertEquals(3, result.migrationsExecuted);
 
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement();
@@ -81,7 +81,7 @@ class FlywayMigrationTest {
 
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(1, result.migrationsExecuted);
+        assertEquals(2, result.migrationsExecuted);
         try (Connection conn = ds.getConnection(); Statement stmt = conn.createStatement()) {
             stmt.executeUpdate("INSERT INTO processed_events VALUES (123, CURRENT_TIMESTAMP)");
             assertThrows(java.sql.SQLException.class, () ->
