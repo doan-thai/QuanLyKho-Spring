@@ -23,7 +23,6 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -56,7 +55,7 @@ class InventoryServiceTest {
     private StockTransactionRepository stockTransactionRepository;
 
     @Mock
-    private RabbitTemplate rabbitTemplate;
+    private ImportOutbox outbox;
 
     @Mock
     private ApplicationEventPublisher eventPublisher;
@@ -260,7 +259,7 @@ class InventoryServiceTest {
     }
 
     @Test
-    @DisplayName("importStock: Có supplierId -> Phải publish ImportCompletedEvent lên RabbitMQ")
+    @DisplayName("importStock: Có supplierId -> Lưu sự kiện vào outbox")
     void importStock_WithSupplierId_ShouldPublishEvent() {
         ImportRequest request = ImportRequest.builder()
                 .code("PN-20261025-999")
@@ -284,12 +283,11 @@ class InventoryServiceTest {
 
         inventoryService.importStock(request);
 
-        // Phải gọi RabbitTemplate.convertAndSend đúng 1 lần với routing key đúng
-        verify(rabbitTemplate).convertAndSend(
-                eq(com.syncstock.inventory.config.RabbitMQConfig.EXCHANGE_NAME),
-                eq(com.syncstock.inventory.config.RabbitMQConfig.IMPORT_ROUTING_KEY),
-                any(com.syncstock.inventory.event.ImportCompletedEvent.class)
-        );
+        var event = org.mockito.ArgumentCaptor.forClass(com.syncstock.inventory.event.ImportCompletedEvent.class);
+        verify(outbox).append(event.capture());
+        assertEquals(999, event.getValue().getReceiptId());
+        assertEquals(1, event.getValue().getSupplierId());
+        assertEquals(new BigDecimal("50000000"), event.getValue().getTotalImportAmount());
     }
 
     @Test
@@ -316,13 +314,11 @@ class InventoryServiceTest {
 
         inventoryService.importStock(request);
 
-        // Không được gọi RabbitTemplate khi không có supplierId
-        verify(rabbitTemplate, never()).convertAndSend(
-                any(String.class), any(String.class), any(Object.class));
+        verifyNoInteractions(outbox);
     }
 
     @Test
-    @DisplayName("importStock: RabbitMQ lỗi (exception) -> Giao dịch nhập kho VẪNTHANH CÔNG, không rollback")
+    @DisplayName("importStock: Không truy cập broker trong transaction tạo phiếu")
     void importStock_RabbitMQFails_ShouldNotRollbackTransaction() {
         ImportRequest request = ImportRequest.builder()
                 .code("PN-20261025-777")
@@ -344,17 +340,13 @@ class InventoryServiceTest {
         });
         when(productRepository.findById(1)).thenReturn(java.util.Optional.of(normalProduct));
 
-        // Giả lập RabbitMQ ném exception khi publish
-        doThrow(new org.springframework.amqp.AmqpConnectException(new java.net.ConnectException("RabbitMQ unavailable")))
-                .when(rabbitTemplate).convertAndSend(
-                        any(String.class), any(String.class), any(Object.class));
-
-        // Giao dịch chính phải THÀNH CÔNG dù RabbitMQ lỗi (nhờ try-catch bọc)
+        // Request persists an event; broker access belongs to the independent worker.
         ReceiptResponse response = assertDoesNotThrow(() -> inventoryService.importStock(request));
 
         assertNotNull(response);
         assertEquals("Nhập kho thành công!", response.getMessage());
         assertEquals(777, response.getReceiptId());
+        verify(outbox).append(any(com.syncstock.inventory.event.ImportCompletedEvent.class));
         // Tồn kho phải được tăng: 50 + 7 = 57
         assertEquals(57, normalProduct.getStock());
 

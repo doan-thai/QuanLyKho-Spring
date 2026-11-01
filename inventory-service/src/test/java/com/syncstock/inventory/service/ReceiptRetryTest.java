@@ -24,7 +24,7 @@ class ReceiptRetryTest {
         ReceiptIdempotencyService idempotency = mock(ReceiptIdempotencyService.class);
         var service = spy(new InventoryService(mock(ProductRepository.class), mock(ImportReceiptRepository.class),
                 mock(ExportReceiptRepository.class), mock(StockTransactionRepository.class),
-                mock(org.springframework.amqp.rabbit.core.RabbitTemplate.class),
+                mock(ImportOutbox.class),
                 mock(org.springframework.context.ApplicationEventPublisher.class), mock(PlatformTransactionManager.class), idempotency));
         var failure = new DataIntegrityViolationException("duplicate receipt code",
                 new ConstraintViolationException("duplicate receipt code", new SQLException("duplicate", "23505"), constraint));
@@ -45,7 +45,7 @@ class ReceiptRetryTest {
         when(manager.getTransaction(any(TransactionDefinition.class))).thenReturn(status);
         InventoryService service = spy(new InventoryService(mock(ProductRepository.class), receipts,
                 mock(ExportReceiptRepository.class), mock(StockTransactionRepository.class),
-                mock(org.springframework.amqp.rabbit.core.RabbitTemplate.class),
+                mock(ImportOutbox.class),
                 mock(org.springframework.context.ApplicationEventPublisher.class), manager, mock(ReceiptIdempotencyService.class)));
         DataIntegrityViolationException failure = new DataIntegrityViolationException("check failed",
                 new ConstraintViolationException("check failed", new SQLException("check failed"), "another_constraint"));

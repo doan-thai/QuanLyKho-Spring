@@ -33,7 +33,7 @@ class FlywayMigrationTest {
         flyway.clean();
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(3, result.migrationsExecuted);
+        assertEquals(4, result.migrationsExecuted);
 
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement()) {
@@ -43,6 +43,7 @@ class FlywayMigrationTest {
             assertTableExists(stmt, "export_receipts");
             assertTableExists(stmt, "stock_transactions");
             assertTableExists(stmt, "receipt_idempotency");
+            assertTableExists(stmt, "inventory_outbox");
         }
     }
 
@@ -75,7 +76,7 @@ class FlywayMigrationTest {
 
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(2, result.migrationsExecuted);
+        assertEquals(3, result.migrationsExecuted);
 
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement();

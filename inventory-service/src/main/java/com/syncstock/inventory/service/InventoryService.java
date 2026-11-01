@@ -15,11 +15,9 @@ import com.syncstock.inventory.repository.ExportReceiptRepository;
 import com.syncstock.inventory.repository.ImportReceiptRepository;
 import com.syncstock.inventory.repository.ProductRepository;
 import com.syncstock.inventory.repository.StockTransactionRepository;
-import com.syncstock.inventory.config.RabbitMQConfig;
 import com.syncstock.inventory.event.ImportCompletedEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.event.TransactionPhase;
@@ -54,7 +52,7 @@ public class InventoryService {
     private final ImportReceiptRepository importReceiptRepository;
     private final ExportReceiptRepository exportReceiptRepository;
     private final StockTransactionRepository stockTransactionRepository;
-    private final RabbitTemplate rabbitTemplate;
+    private final ImportOutbox outbox;
     private final ApplicationEventPublisher eventPublisher;
     private final PlatformTransactionManager transactionManager;
     private final ReceiptIdempotencyService idempotencyService;
@@ -204,7 +202,7 @@ public class InventoryService {
 
         log.info("Successfully processed import receipt #{} (code: {}) with {} items.", receipt.getId(), receipt.getCode(), request.getItems().size());
 
-        // Publish sự kiện ImportCompletedEvent (sẽ được gửi tới RabbitMQ SAU KHI commit transaction thành công)
+        // Persist the event before commit in the same transaction as receipt and stock.
         if (request.getSupplierId() != null) {
             BigDecimal totalAmount = request.getItems().stream()
                     .map(item -> {
@@ -306,15 +304,9 @@ public class InventoryService {
                 .build();
     }
 
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
     public void handleImportCompletedEvent(ImportCompletedEvent event) {
-        try {
-            rabbitTemplate.convertAndSend(RabbitMQConfig.EXCHANGE_NAME, RabbitMQConfig.IMPORT_ROUTING_KEY, event);
-            log.info("[RabbitMQ] Published ImportCompletedEvent after commit for receipt #{} -> supplierId={}, amount={}",
-                    event.getReceiptId(), event.getSupplierId(), event.getTotalImportAmount());
-        } catch (Exception ex) {
-            log.warn("[RabbitMQ] Failed to publish ImportCompletedEvent after commit: {}", ex.getMessage());
-        }
+        outbox.append(event);
     }
 
     private ReceiptResponse createReceipt(String suppliedCode, String prefix, String constraint,
