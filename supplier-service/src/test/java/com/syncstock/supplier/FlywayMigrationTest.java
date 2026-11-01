@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class FlywayMigrationTest {
 
     @Test
-    @DisplayName("Flyway executes V1__baseline.sql on clean schema and creates suppliers table")
+    @DisplayName("Flyway executes baseline and idempotency migrations on a clean schema")
     void testFlywayMigrationCleanDb() throws Exception {
         JdbcDataSource ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:supplier_flyway_test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
@@ -33,7 +33,7 @@ class FlywayMigrationTest {
         flyway.clean();
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(1, result.migrationsExecuted);
+        assertEquals(2, result.migrationsExecuted);
 
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement();
@@ -44,7 +44,7 @@ class FlywayMigrationTest {
     }
 
     @Test
-    @DisplayName("Flyway baselineOnMigrate skips V1 if schema already exists")
+    @DisplayName("Flyway baselines existing suppliers and adds unique processed event markers")
     void testFlywayBaselineOnMigrateExistingDb() throws Exception {
         JdbcDataSource ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:supplier_baseline_test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
@@ -81,7 +81,12 @@ class FlywayMigrationTest {
 
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(0, result.migrationsExecuted);
+        assertEquals(1, result.migrationsExecuted);
+        try (Connection conn = ds.getConnection(); Statement stmt = conn.createStatement()) {
+            stmt.executeUpdate("INSERT INTO processed_events VALUES (123, CURRENT_TIMESTAMP)");
+            assertThrows(java.sql.SQLException.class, () ->
+                    stmt.executeUpdate("INSERT INTO processed_events VALUES (123, CURRENT_TIMESTAMP)"));
+        }
 
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement();

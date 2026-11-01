@@ -1,5 +1,8 @@
 package com.syncstock.supplier.config;
 
+import org.springframework.amqp.AmqpRejectAndDontRequeueException;
+import org.springframework.amqp.rabbit.listener.api.RabbitListenerErrorHandler;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Queue;
@@ -22,6 +25,20 @@ public class RabbitMQConfig {
     public static final String IMPORT_QUEUE       = "syncstock.supplier.import.queue";
     public static final String IMPORT_ROUTING_KEY = "inventory.import.completed";
 
+    @Bean
+    public RabbitListenerErrorHandler importEventErrorHandler() {
+        return (message, converted, exception) -> {
+            Throwable cause = exception;
+            while (cause != null) {
+                if (cause instanceof DataIntegrityViolationException) {
+                    throw new AmqpRejectAndDontRequeueException(
+                            "Import event violates database constraints", exception);
+                }
+                cause = cause.getCause();
+            }
+            throw exception;
+        };
+    }
     @Bean
     public TopicExchange inventoryExchange() {
         return new TopicExchange(EXCHANGE_NAME, true, false);

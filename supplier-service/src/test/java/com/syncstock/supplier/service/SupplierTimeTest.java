@@ -54,15 +54,17 @@ class SupplierTimeTest {
             assertEquals(expected.minusYears(1), entity.getCreatedAt(), "Never reinterpret existing values");
 
             created.setId(1);
-            when(suppliers.findById(1)).thenReturn(Optional.of(created));
+            when(suppliers.findByIdForUpdate(1)).thenReturn(Optional.of(created));
             var consumer = new ImportEventConsumer(suppliers, processed);
             var eventTime = expected.minusDays(1);
             consumer.handleImportCompleted(ImportCompletedEvent.builder().receiptId(11).supplierId(1)
-                    .importDate(eventTime).build());
+                    .totalImportAmount(java.math.BigDecimal.TEN).importDate(eventTime).build());
             assertEquals(eventTime, created.getLastTransactionAt(), "An event is already local Vietnam time");
-            verify(processed).save(argThat(e -> expected.equals(e.getProcessedAt())));
-            consumer.handleImportCompleted(ImportCompletedEvent.builder().receiptId(12).supplierId(1).build());
-            assertEquals(expected, created.getLastTransactionAt(), "Missing event date uses Vietnam now");
+            verify(processed).insertMarker(eq(11), eq(expected));
+            assertThrows(org.springframework.amqp.AmqpRejectAndDontRequeueException.class,
+                    () -> consumer.handleImportCompleted(ImportCompletedEvent.builder().receiptId(12).supplierId(1)
+                            .totalImportAmount(java.math.BigDecimal.TEN).build()));
+            assertEquals(eventTime, created.getLastTransactionAt(), "Rejected event must preserve the last valid date");
         }
     }
 }

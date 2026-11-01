@@ -1,6 +1,5 @@
 package com.syncstock.supplier.messaging;
 
-import com.syncstock.supplier.entity.ProcessedEvent;
 import com.syncstock.supplier.entity.SupplierInfo;
 import com.syncstock.supplier.event.ImportCompletedEvent;
 import com.syncstock.supplier.repository.ProcessedEventRepository;
@@ -64,13 +63,13 @@ class ImportEventConsumerTest {
                 .importDate(LocalDateTime.now().minusDays(5))
                 .build();
 
-        when(supplierRepository.findById(1)).thenReturn(Optional.of(supplier));
-        when(supplierRepository.save(any(SupplierInfo.class))).thenAnswer(i -> i.getArgument(0));
+        when(supplierRepository.findByIdForUpdate(1)).thenReturn(Optional.of(supplier));
+        when(supplierRepository.saveAndFlush(any(SupplierInfo.class))).thenAnswer(i -> i.getArgument(0));
 
         consumer.handleImportCompleted(event);
 
         ArgumentCaptor<SupplierInfo> captor = ArgumentCaptor.forClass(SupplierInfo.class);
-        verify(supplierRepository).save(captor.capture());
+        verify(supplierRepository).saveAndFlush(captor.capture());
 
         SupplierInfo saved = captor.getValue();
         assertEquals(3, saved.getTotalTransactions());   // 2 + 1
@@ -78,12 +77,12 @@ class ImportEventConsumerTest {
         assertNotNull(saved.getLastTransactionAt());
         // score phải > 0
         assertTrue(saved.getReliabilityScore().compareTo(BigDecimal.ZERO) > 0);
-        verify(processedEventRepository).save(any(ProcessedEvent.class));
+        verify(processedEventRepository).insertMarker(anyInt(), any());
     }
 
     @Test
-    @DisplayName("handleImportCompleted: supplierId không tồn tại -> không lưu gì cả")
-    void handleImportCompleted_SupplierNotFound_ShouldSkip() {
+    @DisplayName("handleImportCompleted: supplierId không tồn tại -> từ chối không requeue")
+    void handleImportCompleted_SupplierNotFound_ShouldReject() {
         ImportCompletedEvent event = ImportCompletedEvent.builder()
                 .receiptId(101)
                 .supplierId(999)
@@ -91,27 +90,27 @@ class ImportEventConsumerTest {
                 .importDate(LocalDateTime.now())
                 .build();
 
-        when(supplierRepository.findById(999)).thenReturn(Optional.empty());
+        when(supplierRepository.findByIdForUpdate(999)).thenReturn(Optional.empty());
 
-        consumer.handleImportCompleted(event);
+        assertThrows(org.springframework.amqp.AmqpRejectAndDontRequeueException.class, () -> consumer.handleImportCompleted(event));
 
-        verify(supplierRepository, never()).save(any());
-        verify(processedEventRepository, never()).save(any());
+        verify(supplierRepository, never()).saveAndFlush(any());
+        verify(processedEventRepository, never()).insertMarker(anyInt(), any());
     }
 
     @Test
-    @DisplayName("handleImportCompleted: Event null hoặc supplierId null -> bỏ qua")
-    void handleImportCompleted_NullEvent_ShouldSkip() {
-        consumer.handleImportCompleted(null);
-        verify(supplierRepository, never()).findById(any());
-        verify(supplierRepository, never()).save(any());
+    @DisplayName("handleImportCompleted: Event null hoặc supplierId null -> từ chối không requeue")
+    void handleImportCompleted_NullEvent_ShouldReject() {
+        assertThrows(org.springframework.amqp.AmqpRejectAndDontRequeueException.class, () -> consumer.handleImportCompleted(null));
+        verify(supplierRepository, never()).findByIdForUpdate(any());
+        verify(supplierRepository, never()).saveAndFlush(any());
 
         ImportCompletedEvent noSupplier = ImportCompletedEvent.builder()
                 .receiptId(102)
                 .supplierId(null)
                 .build();
-        consumer.handleImportCompleted(noSupplier);
-        verify(supplierRepository, never()).findById(any());
+        assertThrows(org.springframework.amqp.AmqpRejectAndDontRequeueException.class, () -> consumer.handleImportCompleted(noSupplier));
+        verify(supplierRepository, never()).findByIdForUpdate(any());
     }
 
     @Test
@@ -128,18 +127,18 @@ class ImportEventConsumerTest {
                 .importDate(LocalDateTime.now().minusDays(5))      // recencyScore = 20
                 .build();
 
-        when(supplierRepository.findById(1)).thenReturn(Optional.of(supplier));
-        when(supplierRepository.save(any(SupplierInfo.class))).thenAnswer(i -> i.getArgument(0));
+        when(supplierRepository.findByIdForUpdate(1)).thenReturn(Optional.of(supplier));
+        when(supplierRepository.saveAndFlush(any(SupplierInfo.class))).thenAnswer(i -> i.getArgument(0));
 
         consumer.handleImportCompleted(event);
 
         ArgumentCaptor<SupplierInfo> captor = ArgumentCaptor.forClass(SupplierInfo.class);
-        verify(supplierRepository).save(captor.capture());
+        verify(supplierRepository).saveAndFlush(captor.capture());
 
         // count=1 -> activity=2, value=200M->30, recency<=30->20 => score=(2+30+20)*0.5=26.0
         BigDecimal score = captor.getValue().getReliabilityScore();
         assertEquals(new BigDecimal("26.00"), score);
-        verify(processedEventRepository).save(any(ProcessedEvent.class));
+        verify(processedEventRepository).insertMarker(anyInt(), any());
     }
 
     @Test
@@ -152,12 +151,60 @@ class ImportEventConsumerTest {
                 .importDate(LocalDateTime.now())
                 .build();
 
+        when(supplierRepository.findByIdForUpdate(1)).thenReturn(Optional.of(supplier));
         when(processedEventRepository.existsById(999)).thenReturn(true);
 
         consumer.handleImportCompleted(event);
 
-        verify(supplierRepository, never()).findById(any());
-        verify(supplierRepository, never()).save(any());
-        verify(processedEventRepository, never()).save(any());
+        verify(supplierRepository).findByIdForUpdate(1);
+        verify(supplierRepository, never()).saveAndFlush(any());
+        verify(processedEventRepository, never()).insertMarker(anyInt(), any());
+    }
+    @Test
+    void oldDateRetainsLatestDate() {
+        LocalDateTime latest = LocalDateTime.now();
+        supplier.setLastTransactionAt(latest);
+        when(supplierRepository.findByIdForUpdate(1)).thenReturn(Optional.of(supplier));
+        consumer.handleImportCompleted(ImportCompletedEvent.builder().receiptId(42).supplierId(1)
+                .totalImportAmount(BigDecimal.TEN).importDate(latest.minusDays(10)).build());
+        assertEquals(latest, supplier.getLastTransactionAt());
+    }
+
+    @Test
+    void invalidAmountsAndDatesAreRejectedWithoutDatabaseWrites() {
+        for (BigDecimal amount : new BigDecimal[]{null, new BigDecimal("-1"), new BigDecimal("0.001"),
+                new BigDecimal("10000000000000000")}) {
+            ImportCompletedEvent event = ImportCompletedEvent.builder().receiptId(1).supplierId(1)
+                    .totalImportAmount(amount).importDate(LocalDateTime.now()).build();
+            assertThrows(org.springframework.amqp.AmqpRejectAndDontRequeueException.class,
+                    () -> consumer.handleImportCompleted(event));
+        }
+        assertThrows(org.springframework.amqp.AmqpRejectAndDontRequeueException.class,
+                () -> consumer.handleImportCompleted(ImportCompletedEvent.builder().receiptId(1).supplierId(1)
+                        .totalImportAmount(BigDecimal.TEN).build()));
+        verifyNoInteractions(supplierRepository);
+    }
+
+    @Test
+    void databaseFailureIsPropagated() {
+        when(supplierRepository.findByIdForUpdate(1)).thenThrow(
+                new org.springframework.dao.CannotAcquireLockException("retry"));
+        assertThrows(org.springframework.dao.CannotAcquireLockException.class,
+                () -> consumer.handleImportCompleted(ImportCompletedEvent.builder().receiptId(1).supplierId(1)
+                        .totalImportAmount(BigDecimal.TEN).importDate(LocalDateTime.now()).build()));
+    }
+
+    @Test
+    void errorHandlerRejectsDataErrorsAndPropagatesTransientErrors() throws Exception {
+        var handler = new com.syncstock.supplier.config.RabbitMQConfig().importEventErrorHandler();
+        var data = new org.springframework.amqp.rabbit.support.ListenerExecutionFailedException("failed",
+                new org.springframework.dao.DataIntegrityViolationException("constraint"));
+        assertThrows(org.springframework.amqp.AmqpRejectAndDontRequeueException.class,
+                () -> handler.handleError(null, null, data));
+        var transientError = new org.springframework.amqp.rabbit.support.ListenerExecutionFailedException("failed",
+                new org.springframework.dao.CannotAcquireLockException("retry"));
+        assertSame(transientError, assertThrows(
+                org.springframework.amqp.rabbit.support.ListenerExecutionFailedException.class,
+                () -> handler.handleError(null, null, transientError)));
     }
 }

@@ -2,13 +2,13 @@ package com.syncstock.supplier.messaging;
 
 import com.syncstock.common.time.BusinessTime;
 import com.syncstock.supplier.config.RabbitMQConfig;
-import com.syncstock.supplier.entity.ProcessedEvent;
 import com.syncstock.supplier.entity.SupplierInfo;
 import com.syncstock.supplier.event.ImportCompletedEvent;
 import com.syncstock.supplier.repository.ProcessedEventRepository;
 import com.syncstock.supplier.repository.SupplierRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,47 +32,36 @@ public class ImportEventConsumer {
     private final SupplierRepository supplierRepository;
     private final ProcessedEventRepository processedEventRepository;
 
-    @RabbitListener(queues = RabbitMQConfig.IMPORT_QUEUE)
+    @RabbitListener(queues = RabbitMQConfig.IMPORT_QUEUE, errorHandler = "importEventErrorHandler")
     @Transactional
     public void handleImportCompleted(ImportCompletedEvent event) {
-        if (event == null || event.getSupplierId() == null || event.getReceiptId() == null) {
-            log.warn("[RabbitMQ] Received null or incomplete ImportCompletedEvent, skipping.");
-            return;
+        if (event == null || event.getSupplierId() == null || event.getSupplierId() <= 0
+                || event.getReceiptId() == null || event.getReceiptId() <= 0
+                || event.getTotalImportAmount() == null || event.getTotalImportAmount().signum() < 0
+                || event.getTotalImportAmount().stripTrailingZeros().scale() > 2
+                || event.getTotalImportAmount().compareTo(new BigDecimal("9999999999999999.99")) > 0
+                || event.getImportDate() == null) {
+            throw new AmqpRejectAndDontRequeueException("Invalid import event");
         }
-
-        // H-08: Kiểm tra idempotency - chống xử lý duplicate event
-        if (processedEventRepository.existsById(event.getReceiptId())) {
-            log.warn("[RabbitMQ] Duplicate ImportCompletedEvent detected for receipt #{}, skipping.",
-                    event.getReceiptId());
-            return;
-        }
-
-        log.info("[RabbitMQ] Received ImportCompletedEvent: receiptId={}, supplierId={}, amount={}",
-                event.getReceiptId(), event.getSupplierId(), event.getTotalImportAmount());
-
-        Optional<SupplierInfo> optSupplier = supplierRepository.findById(event.getSupplierId());
+        // Serialize aggregation across replicas before reading the idempotency marker.
+        Optional<SupplierInfo> optSupplier = supplierRepository.findByIdForUpdate(event.getSupplierId());
         if (optSupplier.isEmpty()) {
-            log.warn("[RabbitMQ] Supplier #{} not found in supplier_db, skipping analytics update.",
-                    event.getSupplierId());
+            throw new AmqpRejectAndDontRequeueException("Supplier does not exist");
+        }
+        if (processedEventRepository.existsById(event.getReceiptId())) {
             return;
         }
-
         SupplierInfo supplier = optSupplier.get();
 
         // Cộng dồn số giao dịch
         int newCount = supplier.getTotalTransactions() + 1;
 
         // Cộng dồn tổng giá trị nhập
-        BigDecimal importAmount = event.getTotalImportAmount() != null
-                ? event.getTotalImportAmount()
-                : BigDecimal.ZERO;
-        BigDecimal newTotalValue = supplier.getTotalImportValue().add(importAmount);
-
-        // Cập nhật ngày giao dịch gần nhất
-        LocalDateTime lastTx = event.getImportDate() != null
-                ? event.getImportDate()
-                : BusinessTime.now();
-
+        BigDecimal newTotalValue = supplier.getTotalImportValue().add(event.getTotalImportAmount());
+        LocalDateTime lastTx = supplier.getLastTransactionAt();
+        if (lastTx == null || event.getImportDate().isAfter(lastTx)) {
+            lastTx = event.getImportDate();
+        }
         // Tính lại reliabilityScore
         BigDecimal newScore = calculateReliabilityScore(supplier, newCount, newTotalValue, lastTx);
 
@@ -81,13 +70,10 @@ public class ImportEventConsumer {
         supplier.setLastTransactionAt(lastTx);
         supplier.setReliabilityScore(newScore);
 
-        supplierRepository.save(supplier);
+        supplierRepository.saveAndFlush(supplier);
 
         // Lưu vết event đã xử lý thành công để đảm bảo Idempotency
-        processedEventRepository.save(ProcessedEvent.builder()
-                .receiptId(event.getReceiptId())
-                .processedAt(BusinessTime.now())
-                .build());
+        processedEventRepository.insertMarker(event.getReceiptId(), BusinessTime.now());
 
         log.info("[RabbitMQ] Updated supplier #{} ({}): transactions={}, totalValue={}, score={}",
                 supplier.getId(), supplier.getName(), newCount, newTotalValue, newScore);
