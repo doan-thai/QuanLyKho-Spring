@@ -41,9 +41,7 @@ public class SupplierClient {
                     // Use the caller's existing authentication; never log credentials.
                     var request = attributes.getRequest();
                     String authorization = request.getHeader(HttpHeaders.AUTHORIZATION);
-                    String cookie = request.getHeader(HttpHeaders.COOKIE);
                     if (authorization != null) headers.set(HttpHeaders.AUTHORIZATION, authorization);
-                    if (cookie != null) headers.set(HttpHeaders.COOKIE, cookie);
                 }
             }).retrieve().body(Supplier.class);
             if (supplier == null || !id.equals(supplier.id()) || supplier.isActive() == null

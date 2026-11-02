@@ -134,14 +134,7 @@ public class AuthService {
 
         String token = jwtUtils.generateToken(user.getId(), user.getUsername(), user.getRole(), user.getTokenVersion());
 
-        ResponseCookie cookie = ResponseCookie.from(SecurityConstants.COOKIE_NAME, token)
-                .httpOnly(true)
-                .path("/")
-                .maxAge(Duration.ofMillis(jwtUtils.getExpirationMs()))
-                .sameSite("Lax")
-                .secure(cookieSecure)
-                .build();
-        httpResponse.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+        clearLegacyCookie(httpResponse);
 
         log.info("Đăng nhập thành công cho người dùng '{}' (Role: {}).", username, user.getRole());
         return ResponseEntity.ok(new LoginResponse(token, user.getUsername(), user.getRole(), 0));
@@ -150,15 +143,12 @@ public class AuthService {
     @Transactional
     public void logout(HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
         revokeIfValid(jwtUtils.extractToken(httpRequest));
-        // Clear/revoke the browser cookie as well when it differs from the Bearer token.
-        if (httpRequest.getCookies() != null) {
-            for (jakarta.servlet.http.Cookie cookie : httpRequest.getCookies()) {
-                if (SecurityConstants.COOKIE_NAME.equals(cookie.getName())) {
-                    revokeIfValid(cookie.getValue());
-                }
-            }
-        }
         jdbcTemplate.update("DELETE FROM revoked_tokens WHERE expires_at_ms < ?", System.currentTimeMillis());
+        clearLegacyCookie(httpResponse);
+    }
+
+    // Migration cleanup only: cookies never supply authentication or revocation credentials.
+    private void clearLegacyCookie(HttpServletResponse httpResponse) {
         ResponseCookie cookie = ResponseCookie.from(SecurityConstants.COOKIE_NAME, "")
                 .httpOnly(true)
                 .path("/")

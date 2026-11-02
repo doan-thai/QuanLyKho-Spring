@@ -140,8 +140,9 @@ class InventoryReportClientTest {
         }
         assertEquals(151,client.getStock().size()); server.verify();
     }
-    @Test void filteredHistoryReadsAllPagesWithCallerCookie() throws Exception {
+    @Test void filteredHistoryReadsAllPagesWithCallerBearer() throws Exception {
         var request=new MockHttpServletRequest();
+        request.addHeader(HttpHeaders.AUTHORIZATION,"Bearer caller-token");
         request.setCookies(new jakarta.servlet.http.Cookie(com.syncstock.common.security.SecurityConstants.COOKIE_NAME,"cookie-token"));
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
         var builder=restClientConfig.restClientBuilder();var server=MockRestServiceServer.bindTo(builder).build();
@@ -157,7 +158,8 @@ class InventoryReportClientTest {
                 assertEquals("2020-01-01T00:00",uri.getQueryParams().getFirst("from"));
                 assertEquals("EXPORT",uri.getQueryParams().getFirst("type"));
                 assertEquals(expected==1?null:String.valueOf(expected),uri.getQueryParams().getFirst("pageNumber"));
-            }).andExpect(header(HttpHeaders.AUTHORIZATION,"Bearer cookie-token"))
+            }).andExpect(header(HttpHeaders.AUTHORIZATION,"Bearer caller-token"))
+              .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.headerDoesNotExist(HttpHeaders.COOKIE))
               .andRespond(withSuccess(objectMapper.writeValueAsString(response),MediaType.APPLICATION_JSON));
         }
         assertEquals(1200,client.getFilteredHistory(from,null,"EXPORT").size());server.verify();

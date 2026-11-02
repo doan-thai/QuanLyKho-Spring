@@ -12,6 +12,7 @@ import org.springframework.web.filter.CorsFilter;
 
 import java.util.Arrays;
 import java.util.List;
+import java.net.URI;
 
 @Configuration
 public class CorsConfig {
@@ -45,6 +46,19 @@ public class CorsConfig {
                     "CORS allowed origins configuration cannot be empty. Please configure 'cors.allowed-origins' with valid origins.");
         }
 
+        for (String origin : origins) {
+            try {
+                URI uri = URI.create(origin);
+                if (!("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))
+                        || uri.getHost() == null || uri.getUserInfo() != null
+                        || !uri.getRawPath().isEmpty() || uri.getRawQuery() != null
+                        || uri.getRawFragment() != null || uri.getPort() == 0 || uri.getPort() > 65535) {
+                    throw new IllegalArgumentException();
+                }
+            } catch (IllegalArgumentException ex) {
+                throw new IllegalStateException("CORS requires explicit HTTP(S) origins without wildcards or paths.");
+            }
+        }
         return origins;
     }
 
@@ -53,14 +67,14 @@ public class CorsConfig {
         List<String> origins = resolveOrigins();
 
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowCredentials(true);
+        config.setAllowCredentials(false);
 
         for (String origin : origins) {
-            config.addAllowedOriginPattern(origin);
+            config.addAllowedOrigin(origin);
         }
 
-        config.addAllowedHeader("*");
-        config.addAllowedMethod("*");
+        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key"));
+        config.setAllowedMethods(List.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.addExposedHeader("Content-Disposition");
         config.addExposedHeader("Authorization");
         config.setMaxAge(3600L);

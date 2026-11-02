@@ -62,23 +62,26 @@ class JwtAuthenticationFilterTest {
     }
 
     @Test
-    @DisplayName("Token hợp lệ trong Cookie -> thiết lập authentication và gọi filterChain")
-    void validTokenInCookie_ShouldAuthenticateAndProceed() throws ServletException, IOException {
+    @DisplayName("Valid cookie never authenticates a data-changing request")
+    void validTokenInCookie_ShouldNotAuthenticate() throws Exception {
         String token = jwtUtils.generateToken(20, "cookieUser", "ThuKho");
-
-        MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/inventory/import");
         request.setCookies(new Cookie(SecurityConstants.COOKIE_NAME, token));
         MockHttpServletResponse response = new MockHttpServletResponse();
-        MockFilterChain filterChain = new MockFilterChain();
+        MockFilterChain chain = new MockFilterChain();
+        filter.doFilter(request, response, chain);
+        assertNull(jwtUtils.extractToken(request));
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+        assertNotNull(chain.getRequest(), "The security chain must enforce unauthenticated access");
 
-        filter.doFilter(request, response, filterChain);
-
-        assertNotNull(SecurityContextHolder.getContext().getAuthentication());
-        assertEquals("cookieUser", SecurityContextHolder.getContext().getAuthentication().getName());
-        assertTrue(SecurityContextHolder.getContext().getAuthentication().getAuthorities()
-                .stream().anyMatch(a -> a.getAuthority().equals("ThuKho")));
-        assertNotNull(filterChain.getRequest());
-        assertEquals(200, response.getStatus());
+        request = new MockHttpServletRequest();
+        request.setCookies(new Cookie(SecurityConstants.COOKIE_NAME, token));
+        request.addHeader("Authorization", "Bearer ");
+        assertNull(jwtUtils.extractToken(request), "Blank Bearer must not fall back to cookie");
+        request = new MockHttpServletRequest();
+        request.setCookies(new Cookie(SecurityConstants.COOKIE_NAME, token));
+        request.addHeader("Authorization", "Basic unrelated");
+        assertNull(jwtUtils.extractToken(request), "Other auth schemes must not fall back to cookie");
     }
 
     @Test

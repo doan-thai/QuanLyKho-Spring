@@ -4,7 +4,6 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -150,26 +149,13 @@ public class JwtUtils {
             return null;
         }
 
-        // 1. Kiểm tra Header Authorization: Bearer <token>
+        // Authentication accepts only explicitly supplied Bearer credentials.
         String authHeader = request.getHeader(SecurityConstants.HEADER_AUTHORIZATION);
         if (authHeader != null && authHeader.regionMatches(true, 0, SecurityConstants.TOKEN_PREFIX, 0,
                 SecurityConstants.TOKEN_PREFIX.length())) {
             String token = authHeader.substring(SecurityConstants.TOKEN_PREFIX.length()).trim();
             if (!token.isEmpty()) {
                 return token;
-            }
-        }
-
-        // 2. Kiểm tra Cookie access_token
-        Cookie[] cookies = request.getCookies();
-        if (cookies != null) {
-            for (Cookie cookie : cookies) {
-                if (SecurityConstants.COOKIE_NAME.equals(cookie.getName()) && cookie.getValue() != null) {
-                    String token = cookie.getValue().trim();
-                    if (!token.isEmpty()) {
-                        return token;
-                    }
-                }
             }
         }
 

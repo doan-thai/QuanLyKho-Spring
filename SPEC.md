@@ -10,6 +10,14 @@
 - Không sửa schema hoặc dịch dữ liệu lịch sử trong bước này. Ý nghĩa múi giờ của dữ liệu cũ chưa được chứng minh; phải đối chiếu cấu hình triển khai và chứng từ có mốc thời gian đáng tin cậy trước khi kết luận hoặc lập migration riêng. Không tự cộng/trừ 7 giờ. Việc hiển thị lịch sử không xác nhận rằng dữ liệu cũ đã được chuẩn hóa.
 - Kiểm chứng bắt buộc với JVM UTC: trước/sau nửa đêm Việt Nam, đầu/cuối kỳ tới microsecond, cùng thời gian phiếu/lịch sử/report/response in và không chuyển múi giờ hai lần. Test H2 không thay thế round-trip MySQL thực tế; cần Docker cho các test MySQL/Testcontainers.
 
+### Xác thực Bearer và triển khai frontend/API
+- JWT chỉ lưu trong bộ nhớ Zustand; không persist token/role, không đọc lại phiên từ localStorage/sessionStorage. Khi khởi tạo, xóa khóa auth cũ `syncstock-auth-storage`. Reload/mở tab mới yêu cầu đăng nhập lại; không thêm refresh token.
+- Axios gửi `Authorization: Bearer <token>`, `withCredentials=false`; mặc định production dùng base URL `/api`, dev dùng `http://localhost:5000/api`; có thể cấu hình `VITE_API_BASE_URL` (khác origin cần CORS allowlist tương ứng). Chặn request ra ngoài API đã cấu hình trước khi gắn token.
+- Login giữ nguyên JSON chứa token, username, role, failedLoginCountInSession. Logout giữ endpoint/JSON hiện tại, thu hồi token từ Bearer và dọn cookie cũ; cookie không được dùng để chọn phiên thu hồi. Client chỉ dùng cookie phải chuyển sang Bearer; browser client cross-origin phải tắt withCredentials vì không còn hỗ trợ credentialed CORS.
+- CSRF được tắt cho API vì credential xác thực chỉ được gửi chủ động qua header, không lấy từ cookie. Gateway chặn request cross-origin ngoài allowlist; đây không thay thế xác thực Bearer. SameSite=Lax không phải cơ chế bảo vệ CSRF duy nhất.
+- Yêu cầu production: reverse proxy HTTPS phục vụ frontend và proxy `/api/**`, `/images/**` tới gateway cùng origin; redirect HTTP sang HTTPS, chỉ cho proxy truy cập gateway và giữ service trong mạng nội bộ. TLS/domain phải được cấu hình, kiểm chứng ở hạ tầng triển khai; task này không bổ sung nginx hay triển khai TLS.
+- Token trong bộ nhớ vẫn chịu tác động của XSS đang hoạt động. Không đưa token vào URL/log; giữ cơ chế thu hồi phiên hiện có.
+
 ## 1. Kiến trúc Hạ tầng & Cơ sở dữ liệu MySQL
 - **Migration liên kết dòng phiếu (inventory V7, mục 2.4):** chạy khi đã dừng ghi inventory và có bản sao lưu. MySQL DDL có thể commit từng lệnh; nếu migration thất bại sau DDL, phải kiểm tra schema/dữ liệu trước khi phục hồi hoặc chạy lại, không tự xóa cột hay repair Flyway để bỏ qua lỗi. V7 từ chối cột liên kết tồn tại sẵn.
 - **Container `mysql` (Port `3306:3306`):** Khởi chạy cùng script `scripts/init-mysql.sql` tạo sẵn 3 Databases:
@@ -25,7 +33,7 @@
 
 ### 2.1. Module `common-lib` (Thư viện dùng chung nội bộ)
 - Chứa `JwtTokenProvider` và `OncePerRequestFilter` (`JwtAuthenticationFilter`):
-  - Trích xuất JWT từ Header `Authorization` hoặc Cookie `access_token`.
+  - Chỉ trích xuất JWT từ Header `Authorization: Bearer <token>`; không xác thực bằng cookie.
   - Xác thực chữ ký HMAC-SHA256, `issuer`, `audience`, `expiration`.
   - Đọc claim `userId`, `username`, `role` và nạp vào `SecurityContextHolder` với `SimpleGrantedAuthority(role)`.
 - Chứa `GlobalExceptionHandler` (`@RestControllerAdvice`) chuẩn hóa phản hồi lỗi `400`, `401`, `403`, `404`, `500`.
@@ -41,7 +49,7 @@
   - `/api/report/**` -> `http://localhost:5004` (Docker: `http://report-service:8080`)
   - `/api/chat/**` -> `http://localhost:5005` (Docker: `http://ai-service:8080`)
   - `/images/**` -> `http://localhost:5002` (Để hiển thị ảnh sản phẩm từ `inventory-service`).
-- **CORS Config:** Quản lý tập trung CORS tại `api-gateway`. Cho phép origins `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173` (và biến môi trường `CORS_ALLOWED_ORIGINS`), methods `*`, headers `*`, `allowCredentials = true`. Nếu danh sách allowed origins bị rỗng hoặc không hợp lệ, ứng dụng sẽ fail-fast khi khởi động (`IllegalStateException`), ngăn chặn việc âm thầm chặn request từ frontend.
+- **CORS Config:** Quản lý tập trung CORS tại `api-gateway`. Cho phép origins `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173` (và biến môi trường `CORS_ALLOWED_ORIGINS`), methods `GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS`, headers `Authorization, Content-Type, Idempotency-Key`, `allowCredentials = false`. Origin phải là HTTP(S) cụ thể, không wildcard hoặc đường dẫn; request cross-origin ngoài allowlist bị từ chối trước khi chuyển tiếp. Nếu danh sách allowed origins bị rỗng hoặc không hợp lệ, ứng dụng sẽ fail-fast khi khởi động (`IllegalStateException`), ngăn chặn việc âm thầm chặn request từ frontend.
 
 ---
 
@@ -63,7 +71,7 @@
   2. `POST /api/auth/login` (Public):
      - Nếu `!user.isActive` -> Trả `401 { "message": "Tài khoản đã bị khóa." }`.
      - Nếu sai mật khẩu -> Tăng `FailedLoginCount` trong `HttpSession`, trả `401 { "message": "Sai username hoặc password", "failedLoginCountInSession": failed }`.
-     - Nếu đúng -> Reset `FailedLoginCount = 0`, sinh JWT (chứa claims: `sub`, `unique_name`, `userId`, `username`, `role`), set HttpOnly Cookie `access_token` (maxAge = 60 phút) và trả `200 OK`:
+     - Nếu đúng -> Reset `FailedLoginCount = 0`, sinh JWT (chứa claims: `sub`, `unique_name`, `userId`, `username`, `role`), không phát cookie xác thực, chỉ xóa cookie `access_token` cũ (`Max-Age=0`, HttpOnly, Path=/, SameSite=Lax, Secure theo `APP_COOKIE_SECURE`) và trả `200 OK`:
        `{ "token", "username", "role", "failedLoginCountInSession": 0 }`.
   3. `GET /api/auth/admin` (Authority: `Admin`), `GET /api/auth/warehouse` (`Admin, ThuKho`), `GET /api/auth/report` (`Admin, KeToan`): Các API probe kiểm tra quyền.
   4. **Quản lý User (`/api/auth/users` - Chỉ `Admin`):**
@@ -126,7 +134,7 @@
 
 ### 2.1. Module `common-lib` (Thư viện dùng chung nội bộ)
 - Chứa `JwtTokenProvider` và `OncePerRequestFilter` (`JwtAuthenticationFilter`):
-  - Trích xuất JWT từ Header `Authorization` hoặc Cookie `access_token`.
+  - Chỉ trích xuất JWT từ Header `Authorization: Bearer <token>`; không xác thực bằng cookie.
   - Xác thực chữ ký HMAC-SHA256, `issuer`, `audience`, `expiration`.
   - Đọc claim `userId`, `username`, `role` và nạp vào `SecurityContextHolder` với `SimpleGrantedAuthority(role)`.
 - Chứa `GlobalExceptionHandler` (`@RestControllerAdvice`) chuẩn hóa phản hồi lỗi `400`, `401`, `403`, `404`, `500`.
@@ -142,7 +150,7 @@
   - `/api/report/**` -> `http://localhost:5004` (Docker: `http://report-service:8080`)
   - `/api/chat/**` -> `http://localhost:5005` (Docker: `http://ai-service:8080`)
   - `/images/**` -> `http://localhost:5002` (Để hiển thị ảnh sản phẩm từ `inventory-service`).
-- **CORS Config:** Quản lý tập trung CORS tại `api-gateway`. Cho phép origins `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173` (và biến môi trường `CORS_ALLOWED_ORIGINS`), methods `*`, headers `*`, `allowCredentials = true`. Nếu danh sách allowed origins bị rỗng hoặc không hợp lệ, ứng dụng sẽ fail-fast khi khởi động (`IllegalStateException`), ngăn chặn việc âm thầm chặn request từ frontend.
+- **CORS Config:** Quản lý tập trung CORS tại `api-gateway`. Cho phép origins `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173` (và biến môi trường `CORS_ALLOWED_ORIGINS`), methods `GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS`, headers `Authorization, Content-Type, Idempotency-Key`, `allowCredentials = false`. Origin phải là HTTP(S) cụ thể, không wildcard hoặc đường dẫn; request cross-origin ngoài allowlist bị từ chối trước khi chuyển tiếp. Nếu danh sách allowed origins bị rỗng hoặc không hợp lệ, ứng dụng sẽ fail-fast khi khởi động (`IllegalStateException`), ngăn chặn việc âm thầm chặn request từ frontend.
 
 ---
 
@@ -164,7 +172,7 @@
   2. `POST /api/auth/login` (Public):
      - Nếu `!user.isActive` -> Trả `401 { "message": "Tài khoản đã bị khóa." }`.
      - Nếu sai mật khẩu -> Tăng `FailedLoginCount` trong `HttpSession`, trả `401 { "message": "Sai username hoặc password", "failedLoginCountInSession": failed }`.
-     - Nếu đúng -> Reset `FailedLoginCount = 0`, sinh JWT (chứa claims: `sub`, `unique_name`, `userId`, `username`, `role`), set HttpOnly Cookie `access_token` (maxAge = 60 phút) và trả `200 OK`:
+     - Nếu đúng -> Reset `FailedLoginCount = 0`, sinh JWT (chứa claims: `sub`, `unique_name`, `userId`, `username`, `role`), không phát cookie xác thực, chỉ xóa cookie `access_token` cũ (`Max-Age=0`, HttpOnly, Path=/, SameSite=Lax, Secure theo `APP_COOKIE_SECURE`) và trả `200 OK`:
        `{ "token", "username", "role", "failedLoginCountInSession": 0 }`.
   3. `GET /api/auth/admin` (Authority: `Admin`), `GET /api/auth/warehouse` (`Admin, ThuKho`), `GET /api/auth/report` (`Admin, KeToan`): Các API probe kiểm tra quyền.
   4. **Quản lý User (`/api/auth/users` - Chỉ `Admin`):**
@@ -234,7 +242,7 @@
 
 ### 2.7. Service 6: `ai-service` (Port `5005` - Stateless / Gọi `inventory-service` & Groq API)
 - **Giao tiếp:**
-  1. Dùng `RestClient` gọi `GET /api/inventory/stock` (truyền tiếp Bearer Token từ Header hoặc Cookie `access_token`).
+  1. Dùng `RestClient` gọi `GET /api/inventory/stock` (chỉ truyền tiếp Bearer Token từ Header, không chuyển cookie thành Bearer).
   2. Dùng `RestClient` gọi `POST https://api.groq.com/openai/v1/chat/completions` với model `llama-3.1-8b-instant` và `Groq__ApiKey`.
 - **API Endpoints:**
   - `POST /api/chat` & `POST /api/chat/ask`: Nhận `{ "message": "..." }`, trả `{ "answer": "..." }`.

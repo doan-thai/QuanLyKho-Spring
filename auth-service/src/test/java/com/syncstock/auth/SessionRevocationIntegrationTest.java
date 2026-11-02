@@ -45,6 +45,29 @@ class SessionRevocationIntegrationTest {
 
     @AfterEach void clearContext() { SecurityContextHolder.clearContext(); }
 
+    @Test void cookieCannotMutateAccountsButBearerLoginAndLogoutWork() throws Exception {
+        User admin = createUser();
+        admin.setRole("Admin");
+        users.saveAndFlush(admin);
+        User target = createUser();
+        String token = login(admin.getUsername(), "Password123");
+        URI uri = URI.create("http://localhost:" + port + "/api/auth/users/" + target.getId() + "/role");
+        String payload = json.writeValueAsString(Map.of("role", "KeToan"));
+        var forged = HttpRequest.newBuilder(uri).header("Content-Type", "application/json")
+                .header("Cookie", "access_token=" + token)
+                .PUT(HttpRequest.BodyPublishers.ofString(payload)).build();
+        assertEquals(401, http.send(forged, HttpResponse.BodyHandlers.ofString()).statusCode());
+        assertEquals("ThuKho", users.findById(target.getId()).orElseThrow().getRole());
+        var legitimate = HttpRequest.newBuilder(uri).header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + token)
+                .PUT(HttpRequest.BodyPublishers.ofString(payload)).build();
+        assertEquals(200, http.send(legitimate, HttpResponse.BodyHandlers.ofString()).statusCode());
+        assertEquals("KeToan", users.findById(target.getId()).orElseThrow().getRole());
+        assertEquals(200, post("/api/auth/logout", Map.of(), token).statusCode());
+        assertFalse(localValidator.isActive(token, jwt.getClaims(token)));
+        assertEquals(401, http.send(legitimate, HttpResponse.BodyHandlers.ofString()).statusCode());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"lock", "role", "delete", "logout"})
     void tokenRevokedAcrossReplicasWithinThirtySeconds(String action) throws Exception {
@@ -55,8 +78,8 @@ class SessionRevocationIntegrationTest {
         var remote = new RemoteSessionStatusClient("http://localhost:" + port, jwt);
         var replica1 = new JwtAuthenticationFilter(jwt, new CachedSessionTokenValidator(remote::isActive, time::get));
         var replica2 = new JwtAuthenticationFilter(jwt, new CachedSessionTokenValidator(remote::isActive, time::get));
-        assertEquals(200, filtered(replica1, token, false));
-        assertEquals(200, filtered(replica2, token, true));
+        assertEquals(200, filtered(replica1, token));
+        assertEquals(200, filtered(replica2, token));
 
         switch (action) {
             case "lock" -> management.updateStatus(user.getId(), new UpdateStatusRequest(false), -1);
@@ -74,10 +97,10 @@ class SessionRevocationIntegrationTest {
             assertEquals(initialVersion + 1, users.findById(user.getId()).orElseThrow().getTokenVersion());
         }
         time.set(Duration.ofSeconds(29).toNanos());
-        assertEquals(200, filtered(replica1, token, false));
+        assertEquals(200, filtered(replica1, token));
         time.set(Duration.ofSeconds(30).toNanos());
-        assertEquals(401, filtered(replica1, token, false));
-        assertEquals(401, filtered(replica2, token, true));
+        assertEquals(401, filtered(replica1, token));
+        assertEquals(401, filtered(replica2, token));
         if (action.equals("lock")) {
             assertEquals(401, post("/api/auth/login", Map.of("username", user.getUsername(), "password", "Password123"), null).statusCode());
             management.updateStatus(user.getId(), new UpdateStatusRequest(true), -1);
@@ -122,7 +145,7 @@ class SessionRevocationIntegrationTest {
         assertEquals(401, post("/api/auth/login", Map.of("username", legacy.getUsername(), "password", " " + legacyPassword + " "), null).statusCode());
     }
 
-    @Test void logoutRevokesBothBearerAndCookieAndClearsCookie() throws Exception {
+    @Test void logoutRevokesOnlyExplicitBearerAndClearsLegacyCookie() throws Exception {
         User user = createUser();
         String bearer = login(user.getUsername(), "Password123");
         String cookie = login(user.getUsername(), "Password123");
@@ -135,9 +158,10 @@ class SessionRevocationIntegrationTest {
         assertEquals(200, response.statusCode());
         assertTrue(response.headers().firstValue("Set-Cookie").orElseThrow().contains("Max-Age=0"));
         assertFalse(localValidator.isActive(bearer, jwt.getClaims(bearer)));
-        assertFalse(localValidator.isActive(cookie, jwt.getClaims(cookie)));
-        assertEquals(jwt.getClaims(cookie).getExpiration().getTime(),
-                jdbc.queryForObject("SELECT expires_at_ms FROM revoked_tokens WHERE jti = ?", Long.class, jwt.getClaims(cookie).getId()));
+        assertTrue(localValidator.isActive(cookie, jwt.getClaims(cookie)), "Cookie cannot select a session for revocation");
+        assertEquals(jwt.getClaims(bearer).getExpiration().getTime(),
+                jdbc.queryForObject("SELECT expires_at_ms FROM revoked_tokens WHERE jti = ?", Long.class, jwt.getClaims(bearer).getId()));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM revoked_tokens WHERE jti = ?", Integer.class, jwt.getClaims(cookie).getId()));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM revoked_tokens WHERE jti = ?", Integer.class, expiredId));
     }
 
@@ -191,7 +215,7 @@ class SessionRevocationIntegrationTest {
     private String login(String username, String password) throws Exception {
         var response = post("/api/auth/login", Map.of("username", username, "password", password), null);
         assertEquals(200, response.statusCode());
-        assertTrue(response.headers().firstValue("Set-Cookie").orElseThrow().contains("Max-Age=120"));
+        assertTrue(response.headers().firstValue("Set-Cookie").orElseThrow().contains("Max-Age=0"));
         return json.readTree(response.body()).get("token").asText();
     }
 
@@ -202,11 +226,10 @@ class SessionRevocationIntegrationTest {
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private int filtered(JwtAuthenticationFilter filter, String token, boolean cookie) throws Exception {
+    private int filtered(JwtAuthenticationFilter filter, String token) throws Exception {
         SecurityContextHolder.clearContext();
         var request = new MockHttpServletRequest("GET", "/api/inventory/stock");
-        if (cookie) request.setCookies(new jakarta.servlet.http.Cookie("access_token", token));
-        else request.addHeader("Authorization", "Bearer " + token);
+        request.addHeader("Authorization", "Bearer " + token);
         var response = new MockHttpServletResponse();
         var chain = new MockFilterChain();
         filter.doFilter(request, response, chain);

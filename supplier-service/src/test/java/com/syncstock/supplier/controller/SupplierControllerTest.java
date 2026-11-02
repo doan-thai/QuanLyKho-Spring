@@ -30,8 +30,10 @@ import java.util.List;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -178,5 +180,24 @@ class SupplierControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].name").value("Công ty ABC"))
                 .andExpect(jsonPath("$[0].totalTransactions").value(5));
+    }
+
+    @Test
+    @WithMockUser(authorities = {"KeToan"})
+    void analyticsNeverConvertsCookieToBearer() throws Exception {
+        mockMvc.perform(get("/api/supplier/analytics")
+                .cookie(new jakarta.servlet.http.Cookie("access_token", "cookie-only-token")))
+                .andExpect(status().isOk());
+        verify(supplierService).getAnalytics(eq(1000), isNull());
+    }
+
+    @Test
+    @WithMockUser(authorities = {"KeToan"})
+    void analyticsForwardsExplicitBearerInsteadOfCookie() throws Exception {
+        mockMvc.perform(get("/api/supplier/analytics")
+                .header("Authorization", "Bearer explicit-token")
+                .cookie(new jakarta.servlet.http.Cookie("access_token", "cookie-only-token")))
+                .andExpect(status().isOk());
+        verify(supplierService).getAnalytics(1000, "Bearer explicit-token");
     }
 }

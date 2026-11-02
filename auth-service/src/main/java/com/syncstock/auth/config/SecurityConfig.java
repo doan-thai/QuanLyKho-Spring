@@ -49,6 +49,7 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
+                // All user credentials are explicit Bearer headers; cookies are not authenticated.
                 .csrf(AbstractHttpConfigurer::disable)
                 // CORS bị vô hiệu hóa có chủ đích (by design):
                 // auth-service chỉ nhận request được forward từ api-gateway (nơi xử lý CORS tập trung).

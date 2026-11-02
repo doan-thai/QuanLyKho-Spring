@@ -68,7 +68,7 @@ class SupplierClientTest {
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
         assertEquals("Original supplier", client.requireActive(7).name());
         assertEquals("Bearer test-only-token", authorization.get());
-        assertEquals("test-session=test-only-cookie", cookie.get());
+        assertNull(cookie.get(), "Internal requests must not forward browser cookies");
         body = "{\"id\":7,\"name\":\"Renamed supplier\",\"isActive\":false}";
         assertStatus(422);
         assertEquals(2, calls.get());
