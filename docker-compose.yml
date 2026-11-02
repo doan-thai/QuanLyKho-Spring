@@ -3,7 +3,7 @@ services:
   # 1. Cơ sở dữ liệu MySQL 8.0 (Quản lý 3 DB: auth_db, warehouse_db, supplier_db)
   # =====================================================================
   mysql:
-    image: mysql:8.0
+    image: mysql:8.0.33
     container_name: mysql
     restart: unless-stopped
     environment:
@@ -24,7 +24,7 @@ services:
   # 2. Message Broker RabbitMQ 3 Management
   # =====================================================================
   rabbitmq:
-    image: rabbitmq:3-management
+    image: rabbitmq:3.13.7-management
     container_name: rabbitmq
     restart: unless-stopped
     environment:

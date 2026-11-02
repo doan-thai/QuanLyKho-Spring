@@ -19,6 +19,7 @@
 - Token trong bộ nhớ vẫn chịu tác động của XSS đang hoạt động. Không đưa token vào URL/log; giữ cơ chế thu hồi phiên hiện có.
 
 ## 1. Kiến trúc Hạ tầng & Cơ sở dữ liệu MySQL
+- **Runtime và nghiệm thu migration (MAP mục 10):** Compose/CI/test ghim MySQL `8.0.33`, RabbitMQ `3.13.7-management`. Flyway mặc định `baseline-on-migrate=false`; baseline V1 chỉ được bật có chủ đích sau preflight, không chứng minh schema đã đồng bộ. Quy trình DB trống, metadata/các ràng buộc/dữ liệu vi phạm và bản sao legacy ở [docs/MIGRATION_CHECKS.md](docs/MIGRATION_CHECKS.md). DB cũ **CHƯA nghiệm thu** khi chưa có dump đã loại dữ liệu nhạy cảm; không dùng volume/DB thật để kiểm thử.
 - **Migration liên kết dòng phiếu (inventory V7, mục 2.4):** chạy khi đã dừng ghi inventory và có bản sao lưu. MySQL DDL có thể commit từng lệnh; nếu migration thất bại sau DDL, phải kiểm tra schema/dữ liệu trước khi phục hồi hoặc chạy lại, không tự xóa cột hay repair Flyway để bỏ qua lỗi. V7 từ chối cột liên kết tồn tại sẵn.
 - **Container `mysql` (Port `3306:3306`):** Khởi chạy cùng script `scripts/init-mysql.sql` tạo sẵn 3 Databases:
   1. `auth_db` (dành riêng cho `auth-service`)
@@ -254,4 +255,5 @@
 - **GitHub Actions Workflow (`.github/workflows/ci.yml`):**
   - Kích hoạt tự động khi `push` hoặc tạo `pull_request` trên mọi nhánh (`"**"`).
   - **Job Backend:** Chạy trên `ubuntu-latest`, thiết lập Java 21 (Temurin), cấp quyền thực thi cho `./mvnw`, chạy `./mvnw clean verify -B` (chạy toàn bộ Unit Tests và Integration Tests Testcontainers cho MySQL và RabbitMQ).
+  - **Cổng nghiệm thu migration:** kiểm tra image ghim và Docker trước Maven; yêu cầu report thực chạy của ba module có migration và mọi lớp container, lỗi khi thiếu report/failed/error/skipped. Lưu schema metadata DB trống để đối chiếu; CI không chứng nhận DB cũ nếu chưa có dump hợp lệ và biên bản theo `docs/MIGRATION_CHECKS.md`.
   - **Job Frontend:** Chạy trên `ubuntu-latest`, thiết lập Node.js 20, chạy `npm ci` và `npm run build` kiểm tra tính toàn vẹn của ứng dụng React/Vite.

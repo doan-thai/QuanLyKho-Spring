@@ -23,6 +23,8 @@ class UploadStorageContainerTest {
         Path module = Path.of("").toAbsolutePath();
         String dockerfile = Files.readString(module.resolve("Dockerfile"));
         String runtime = dockerfile.substring(dockerfile.indexOf("FROM eclipse-temurin:21-jre-alpine"))
+                .replace("FROM eclipse-temurin:21-jre-alpine",
+                        "FROM eclipse-temurin@sha256:82cf3d9ccbe1ed46252008d51b2f2329e6b9e8a2f4394c4bebefc3ea7f4b1372")
                 .replace("COPY --from=builder /app/inventory-service/target/inventory-service-*.jar app.jar",
                         "COPY app.jar app.jar");
         var image = new ImageFromDockerfile()

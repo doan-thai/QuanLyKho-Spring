@@ -43,7 +43,7 @@ class AfterCommitEventPublishingIntegrationTest {
             .withPassword("syncstock123");
 
     @Container
-    static RabbitMQContainer rabbitmq = new RabbitMQContainer("rabbitmq:3.13-management");
+    static RabbitMQContainer rabbitmq = new RabbitMQContainer("rabbitmq:3.13.7-management");
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {

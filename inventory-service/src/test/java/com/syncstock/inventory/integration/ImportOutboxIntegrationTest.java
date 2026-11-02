@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest(properties = {"outbox.enabled=false", "outbox.batch-size=1"})
 class ImportOutboxIntegrationTest {
     @Container static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0.33");
-    @Container static RabbitMQContainer broker = new RabbitMQContainer("rabbitmq:3.13-management");
+    @Container static RabbitMQContainer broker = new RabbitMQContainer("rabbitmq:3.13.7-management");
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry r) {
