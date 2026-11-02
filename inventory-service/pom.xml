@@ -16,6 +16,13 @@
     <description>Warehouse &amp; Inventory Management Service</description>
 
     <dependencies>
+        <!-- WebP decoding through the standard ImageIO API (pure Java). -->
+        <dependency>
+            <groupId>com.twelvemonkeys.imageio</groupId>
+            <artifactId>imageio-webp</artifactId>
+            <version>3.15.0</version>
+        </dependency>
+
         <!-- Common Library -->
         <dependency>
             <groupId>com.syncstock</groupId>

@@ -24,6 +24,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.file.Path;
+import java.io.ByteArrayOutputStream;
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.util.List;
 import java.util.Optional;
 
@@ -237,8 +240,10 @@ class ProductServiceTest {
 
     @Test
     @DisplayName("uploadProductImage: File ảnh hợp lệ -> Lưu file và trả về URL")
-    void uploadImage_ValidFile_ShouldSucceed() {
-        MockMultipartFile validFile = new MockMultipartFile("file", "photo.jpg", "image/jpeg", "image-content".getBytes());
+    void uploadImage_ValidFile_ShouldSucceed() throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(new BufferedImage(2, 3, BufferedImage.TYPE_INT_RGB), "jpeg", bytes));
+        MockMultipartFile validFile = new MockMultipartFile("file", "photo.jpg", "image/jpeg", bytes.toByteArray());
 
         UploadImageResponse response = productService.uploadProductImage(validFile);
 

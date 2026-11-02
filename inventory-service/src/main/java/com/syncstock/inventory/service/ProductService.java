@@ -21,13 +21,16 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.io.File;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.MemoryCacheImageInputStream;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -47,6 +50,8 @@ public class ProductService {
     private String uploadDir;
 
     private static final long MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
+    private static final int MAX_IMAGE_DIMENSION = 8192;
+    private static final long MAX_IMAGE_PIXELS = 16_000_000;
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of(".jpg", ".jpeg", ".png", ".webp");
     private static final Set<String> ALLOWED_CONTENT_TYPES = Set.of(
             "image/jpeg",
@@ -199,7 +204,7 @@ public class ProductService {
         String extension = "";
         int dotIndex = originalFilename.lastIndexOf('.');
         if (dotIndex >= 0) {
-            extension = originalFilename.substring(dotIndex).toLowerCase();
+            extension = originalFilename.substring(dotIndex).toLowerCase(Locale.ROOT);
         }
 
         if (!ALLOWED_EXTENSIONS.contains(extension)) {
@@ -207,23 +212,34 @@ public class ProductService {
         }
 
         String contentType = file.getContentType();
-        if (contentType == null || !ALLOWED_CONTENT_TYPES.contains(contentType.toLowerCase())) {
+        if (contentType == null || !ALLOWED_CONTENT_TYPES.contains(contentType.toLowerCase(Locale.ROOT))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Content-Type không hợp lệ cho file ảnh.");
         }
 
+        byte[] content;
+        try (InputStream input = file.getInputStream()) {
+            // Enforce the limit on actual bytes as well as MultipartFile metadata.
+            content = input.readNBytes((int) MAX_FILE_SIZE + 1);
+        } catch (IOException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không thể đọc file ảnh.");
+        }
+        if (content.length > MAX_FILE_SIZE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Kích thước file vượt quá giới hạn 5MB.");
+        }
+        validateImage(content, extension, contentType.toLowerCase(Locale.ROOT));
+
+        Path temporaryFile = null;
         try {
             Path targetDir = Paths.get(uploadDir).toAbsolutePath().normalize();
-            File dirFile = targetDir.toFile();
-            if (!dirFile.exists()) {
-                dirFile.mkdirs();
-            }
+            Files.createDirectories(targetDir);
 
             String uniqueFileName = UUID.randomUUID().toString().replace("-", "") + extension;
             Path targetPath = targetDir.resolve(uniqueFileName);
 
-            try (InputStream inputStream = file.getInputStream()) {
-                Files.copy(inputStream, targetPath, StandardCopyOption.REPLACE_EXISTING);
-            }
+            temporaryFile = Files.createTempFile(targetDir, ".upload-", ".tmp");
+            Files.write(temporaryFile, content);
+            Files.move(temporaryFile, targetPath);
+            temporaryFile = null;
 
             String imageUrl = "/images/" + uniqueFileName;
             log.info("Saved product image successfully at {}", targetPath);
@@ -233,8 +249,64 @@ public class ProductService {
                     .message("Upload ảnh thành công!")
                     .build();
         } catch (IOException ex) {
-            log.error("Failed to store image file: ", ex);
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Không thể lưu file ảnh: " + ex.getMessage());
+            log.error("Failed to store product image ({})", ex.getClass().getSimpleName());
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Không thể lưu file ảnh.");
+        } finally {
+            if (temporaryFile != null) {
+                try {
+                    Files.deleteIfExists(temporaryFile);
+                } catch (IOException ex) {
+                    log.warn("Failed to remove incomplete product image ({})", ex.getClass().getSimpleName());
+                }
+            }
         }
+    }
+
+    private static void validateImage(byte[] content, String extension, String contentType) {
+        try (var input = new MemoryCacheImageInputStream(new ByteArrayInputStream(content))) {
+            var readers = ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) throw invalidImage();
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(input);
+                String format = reader.getFormatName().toLowerCase(Locale.ROOT);
+                boolean matches = switch (format) {
+                    case "jpeg" -> Set.of(".jpg", ".jpeg").contains(extension) && contentType.equals("image/jpeg");
+                    case "png" -> extension.equals(".png") && contentType.equals("image/png");
+                    case "webp" -> extension.equals(".webp") && contentType.equals("image/webp");
+                    default -> false;
+                };
+                if (!matches) throw invalidImage();
+                checkImageDimensions(reader.getWidth(0), reader.getHeight(0));
+                boolean[] warned = {false};
+                reader.addIIOReadWarningListener((source, warning) -> warned[0] = true);
+                BufferedImage image = reader.read(0);
+                if (image == null) throw invalidImage();
+                try {
+                    if (warned[0]) throw invalidImage();
+                    checkImageDimensions(image.getWidth(), image.getHeight());
+                } finally {
+                    image.flush();
+                }
+            } finally {
+                reader.dispose();
+            }
+        } catch (ResponseStatusException ex) {
+            throw ex;
+        } catch (IOException | RuntimeException ex) {
+            throw invalidImage();
+        }
+    }
+
+    private static void checkImageDimensions(int width, int height) {
+        if (width <= 0 || height <= 0 || width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION
+                || (long) width * height > MAX_IMAGE_PIXELS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Ảnh vượt quá giới hạn 8192 pixel mỗi chiều hoặc 16 triệu pixel.");
+        }
+    }
+
+    private static ResponseStatusException invalidImage() {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nội dung file ảnh không hợp lệ hoặc bị hỏng.");
     }
 }

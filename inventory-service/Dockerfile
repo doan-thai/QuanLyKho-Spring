@@ -27,9 +27,8 @@ ENV AUTH_SERVICE_URL=http://auth-service:8080
 # Create non-root user and directory for uploaded images
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup && \
     mkdir -p /app/uploads/images && \
-    chown -R appuser:appgroup /app && \
     chown -R appuser:appgroup /app/uploads && \
-    chmod -R 777 /app/uploads
+    chmod 700 /app/uploads /app/uploads/images
 
 VOLUME ["/app/uploads"]
 
@@ -40,4 +39,7 @@ USER appuser
 
 EXPOSE 8080
 
-ENTRYPOINT ["java", "-jar", "app.jar"]
+# Also restrict existing volumes owned by appuser; fail startup on ownership mismatch.
+# The HTTP resource handler runs as this same user, so no group/other access is needed.
+ENTRYPOINT ["sh", "-c", "chmod 700 /app/uploads /app/uploads/images && umask 077 && exec \"$@\"", "--"]
+CMD ["java", "-jar", "app.jar"]
