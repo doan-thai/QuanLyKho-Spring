@@ -153,6 +153,22 @@ class ReceiptConstraintsIntegrationTest {
         assertCounts("export", 0, 0, 10);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"import", "export"})
+    void receiptLinesKeepRequestOrderIncludingRepeatedProducts(String type) {
+        ReceiptResponse receipt = create(type, "LINKED", List.of(item(productId, 2), item(productId, 3)));
+        var rows = jdbc.queryForList("SELECT import_receipt_id,export_receipt_id,line_number,quantity "
+                + "FROM stock_transactions ORDER BY line_number");
+        assertEquals(2, rows.size());
+        for (int i = 0; i < rows.size(); i++) {
+            assertEquals(receipt.getReceiptId(), rows.get(i).get(type + "_receipt_id"));
+            assertNull(rows.get(i).get(type.equals("import") ? "export_receipt_id" : "import_receipt_id"));
+            assertEquals(i + 1, rows.get(i).get("line_number"));
+            assertEquals(i + 2, rows.get(i).get("quantity"));
+        }
+        assertCounts(type, 1, 2, type.equals("import") ? 15 : 5);
+    }
+
     private void assertCounts(String type, int receipts, int history, int stock) {
         assertEquals(receipts, jdbc.queryForObject("SELECT COUNT(*) FROM " + type + "_receipts", Integer.class));
         assertEquals(history, jdbc.queryForObject("SELECT COUNT(*) FROM stock_transactions", Integer.class));

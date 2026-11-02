@@ -33,7 +33,7 @@ class FlywayMigrationTest {
         flyway.clean();
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(6, result.migrationsExecuted);
+        assertEquals(7, result.migrationsExecuted);
 
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement()) {
@@ -77,7 +77,7 @@ class FlywayMigrationTest {
 
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(5, result.migrationsExecuted);
+        assertEquals(6, result.migrationsExecuted);
         try (var conn = ds.getConnection(); var stmt = conn.createStatement();
              var rows = stmt.executeQuery("SELECT id,sku,stock FROM products ORDER BY id")) {
             assertTrue(rows.next()); assertEquals(7, rows.getInt("id")); assertEquals("SP-7", rows.getString("sku")); assertEquals(3, rows.getInt("stock"));

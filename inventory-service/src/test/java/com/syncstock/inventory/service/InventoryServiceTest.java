@@ -187,6 +187,9 @@ class InventoryServiceTest {
         verify(stockTransactionRepository).save(argThat(tx ->
                 tx.getProductId() == 1 &&
                 tx.getTransactionType().equals("IMPORT") &&
+                Integer.valueOf(101).equals(tx.getImportReceiptId()) &&
+                tx.getExportReceiptId() == null &&
+                Integer.valueOf(1).equals(tx.getLineNumber()) &&
                 tx.getQuantity() == 10 &&
                 tx.getUnitPrice().compareTo(BigDecimal.valueOf(20000000)) == 0
         ));
@@ -226,6 +229,9 @@ class InventoryServiceTest {
         verify(stockTransactionRepository).save(argThat(tx ->
                 tx.getProductId() == 1 &&
                 tx.getTransactionType().equals("EXPORT") &&
+                Integer.valueOf(202).equals(tx.getExportReceiptId()) &&
+                tx.getImportReceiptId() == null &&
+                Integer.valueOf(1).equals(tx.getLineNumber()) &&
                 tx.getQuantity() == 20
         ));
     }

@@ -11,6 +11,7 @@
 - Kiểm chứng bắt buộc với JVM UTC: trước/sau nửa đêm Việt Nam, đầu/cuối kỳ tới microsecond, cùng thời gian phiếu/lịch sử/report/response in và không chuyển múi giờ hai lần. Test H2 không thay thế round-trip MySQL thực tế; cần Docker cho các test MySQL/Testcontainers.
 
 ## 1. Kiến trúc Hạ tầng & Cơ sở dữ liệu MySQL
+- **Migration liên kết dòng phiếu (inventory V7, mục 2.4):** chạy khi đã dừng ghi inventory và có bản sao lưu. MySQL DDL có thể commit từng lệnh; nếu migration thất bại sau DDL, phải kiểm tra schema/dữ liệu trước khi phục hồi hoặc chạy lại, không tự xóa cột hay repair Flyway để bỏ qua lỗi. V7 từ chối cột liên kết tồn tại sẵn.
 - **Container `mysql` (Port `3306:3306`):** Khởi chạy cùng script `scripts/init-mysql.sql` tạo sẵn 3 Databases:
   1. `auth_db` (dành riêng cho `auth-service`)
   2. `warehouse_db` (dành riêng cho `inventory-service`)
@@ -75,6 +76,8 @@
 ---
 
 ### 2.4. Service 3: `inventory-service` (Port `5002` - Database: `warehouse_db`)
+- **Liên kết dòng chứng từ (Task 1, áp dụng cho mô tả inventory tại mục 2.4):** `stock_transactions` bổ sung `import_receipt_id` (FK tới `import_receipts`), `export_receipt_id` (FK tới `export_receipts`) và `line_number`. Phiếu mới ghi đúng một FK theo loại IMPORT/EXPORT và số dòng bắt đầu từ 1 theo thứ tự request, kể cả sản phẩm lặp. UNIQUE `(import_receipt_id,line_number)` / `(export_receipt_id,line_number)` và CHECK chặn liên kết kép, sai loại, số dòng thiếu/không dương. FK không cascade xóa dòng khi xóa phiếu; phiếu đang được dòng tham chiếu không thể xóa.
+- **Dữ liệu cũ:** chỉ backfill khi ID trong ghi chú đúng mẫu do service sinh, tồn tại phiếu đúng loại, khớp thời điểm tới microsecond, nhà cung cấp và ghi chú/lý do. Thứ tự cũ phục hồi theo ID dòng tăng dần, không khẳng định đó là thứ tự request lịch sử. Dòng không đủ bằng chứng giữ cả ba cột NULL; migration báo số lượng và truy vấn `SELECT id FROM stock_transactions WHERE line_number IS NULL` để đối soát. Không sửa nội dung gốc, số lượng, giá, tồn hay tự tạo phiếu. Không được đảo tự động các phiếu chưa phục hồi đủ dòng. JSON/API và cách dựng snapshot analytics hiện tại chưa thay đổi trong Task 1.
 - **Các Bảng MySQL (Entities):**
   1. `categories`: `id` (INT PK), `name` (VARCHAR(100) NOT NULL).
   2. `products`: `id` (INT PK), `name` (VARCHAR(255) NOT NULL), `category` (VARCHAR(100) NOT NULL), `unit` (VARCHAR(50) NOT NULL), `stock` (INT NOT NULL DEFAULT 0), `min_stock` (INT NOT NULL DEFAULT 10), `image_url` (VARCHAR(500)), `version` (BIGINT `@Version`).

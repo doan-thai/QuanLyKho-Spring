@@ -31,6 +31,15 @@ public class StockTransaction {
     @Column(name = "product_id", nullable = false)
     private Integer productId;
 
+    @Column(name = "import_receipt_id", updatable = false)
+    private Integer importReceiptId;
+
+    @Column(name = "export_receipt_id", updatable = false)
+    private Integer exportReceiptId;
+
+    @Column(name = "line_number", updatable = false)
+    private Integer lineNumber;
+
     @Column(name = "transaction_type", nullable = false, length = 20)
     private String transactionType; // "IMPORT" | "EXPORT"
 

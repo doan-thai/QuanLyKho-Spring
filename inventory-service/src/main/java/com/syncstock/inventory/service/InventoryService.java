@@ -209,6 +209,7 @@ public class InventoryService {
 
         receipt = importReceiptRepository.save(receipt);
 
+        int lineNumber = 0;
         for (StockItemRequest item : request.getItems()) {
             if (item.getQuantity() == null || item.getQuantity() <= 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số lượng nhập kho phải lớn hơn 0");
@@ -227,6 +228,8 @@ public class InventoryService {
                     : "Nhập theo phiếu " + receipt.getId();
 
             StockTransaction transaction = StockTransaction.builder()
+                    .importReceiptId(receipt.getId())
+                    .lineNumber(++lineNumber)
                     .productId(item.getProductId())
                     .transactionType("IMPORT")
                     .quantity(item.getQuantity())
@@ -290,6 +293,7 @@ public class InventoryService {
 
         receipt = exportReceiptRepository.save(receipt);
 
+        int lineNumber = 0;
         for (StockItemRequest item : request.getItems()) {
             if (item.getQuantity() == null || item.getQuantity() <= 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số lượng xuất kho phải lớn hơn 0");
@@ -318,6 +322,8 @@ public class InventoryService {
                     : "Xuất theo phiếu " + receipt.getId();
 
             StockTransaction transaction = StockTransaction.builder()
+                    .exportReceiptId(receipt.getId())
+                    .lineNumber(++lineNumber)
                     .productId(item.getProductId())
                     .transactionType("EXPORT")
                     .quantity(item.getQuantity())
