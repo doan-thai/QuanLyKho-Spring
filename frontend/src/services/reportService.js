@@ -62,14 +62,15 @@ export const reportService = {
             const stockRows = Array.isArray(stockRes?.data) ? stockRes.data : (stockRes?.data?.data || []);
 
             const csv = buildCsv(
-                ['ProductId', 'ProductName', 'Category', 'Stock', 'MinStock', 'IsLowStock'],
+                ['ProductId', 'ProductName', 'Category', 'Stock', 'MinStock', 'IsLowStock', 'SKU'],
                 stockRows.map((item) => [
                     item.id,
                     item.name,
                     item.category,
                     item.stock,
                     item.minStock,
-                    item.isLowStock ? 'Yes' : 'No'
+                    item.isLowStock ? 'Yes' : 'No',
+                    item.sku
                 ])
             );
 
@@ -109,7 +110,7 @@ export const reportService = {
         });
 
         const csv = buildCsv(
-            ['TransactionId', 'ProductId', 'ProductName', 'Type', 'Quantity', 'Date', 'Note'],
+            ['TransactionId', 'ProductId', 'ProductName', 'Type', 'Quantity', 'Date', 'Note', 'SKU'],
             filtered.map((item) => {
                 const txDate = resolveTxDate(item);
                 return [
@@ -119,7 +120,8 @@ export const reportService = {
                     item.type || item.transactionType,
                     item.quantity,
                     txDate || '',
-                    item.note
+                    item.note,
+                    item.sku
                 ];
             })
         );

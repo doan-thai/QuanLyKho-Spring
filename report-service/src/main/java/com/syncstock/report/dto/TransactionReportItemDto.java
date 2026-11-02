@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
 public class TransactionReportItemDto {
     private Integer id;
     private Integer productId;
+    private String sku;
     private String productName;
     private Integer quantity;
     private BigDecimal unitPrice;

@@ -80,4 +80,24 @@ class ReportServiceTest {
   assertEquals(152,new String(service.exportReport(null,null,"inventory","csv"),StandardCharsets.UTF_8).lines().count());
   try(var book=new XSSFWorkbook(new ByteArrayInputStream(service.exportReport(null,null,"inventory","xlsx")))) {assertEquals(151,book.getSheetAt(0).getLastRowNum());}
  }
+
+ @Test void exportsAndBusinessReportCarrySkuWithoutReplacingInternalId() throws Exception {
+  var client=mock(InventoryReportClient.class); var service=new ReportService(client);
+  when(client.getStock()).thenReturn(java.util.List.of(StockReportItemDto.builder().id(42).sku("WH-007").name("Same").stock(2).minStock(1).build()));
+  var tx=TransactionReportItemDto.builder().id(1).productId(42).sku("WH-007").productName("Same").type("EXPORT").quantity(1).unitPrice(BigDecimal.ONE).build();
+  when(client.getFilteredHistory(null,null,"EXPORT")).thenReturn(java.util.List.of(tx));
+  when(client.getFilteredHistory(null,null,null)).thenReturn(java.util.List.of(tx));
+  assertEquals("WH-007",service.getBusinessReport(null,null,10).getTopSellingProducts().getFirst().getSku());
+  assertEquals(42,service.getBusinessReport(null,null,10).getTopSellingProducts().getFirst().getProductId());
+  for(String type: new String[]{"inventory","outward"}) {
+   var csv=new String(service.exportReport(null,null,type,"csv"),StandardCharsets.UTF_8);
+   assertTrue(csv.lines().findFirst().orElseThrow().endsWith(",SKU"));
+   assertTrue(csv.lines().skip(1).findFirst().orElseThrow().endsWith(",WH-007"));
+   try(var book=new XSSFWorkbook(new ByteArrayInputStream(service.exportReport(null,null,type,"xlsx")))) {
+    var sheet=book.getSheetAt(0); int col=type.equals("inventory")?7:9;
+    assertEquals("SKU",sheet.getRow(0).getCell(col).getStringCellValue());
+    assertEquals("WH-007",sheet.getRow(1).getCell(col).getStringCellValue());
+   }
+  }
+ }
 }

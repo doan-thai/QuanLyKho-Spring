@@ -11,6 +11,8 @@ import java.util.List;
 
 @Repository
 public interface ProductRepository extends JpaRepository<Product, Integer>, JpaSpecificationExecutor<Product> {
+    boolean existsBySku(String sku);
+
     List<Product> findAllByOrderByIdAsc();
     Page<Product> findAllByOrderByIdAsc(Pageable pageable);
 }

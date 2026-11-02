@@ -177,7 +177,7 @@ export default function Reports() {
           <h4 className="font-bold mt-6 mb-2">Mặt hàng xuất nhiều</h4>
           {business.topSellingProducts.length === 0 ? <p>Không có dòng xuất trong kỳ.</p> : (
             <ul className="space-y-2">{business.topSellingProducts.map((item) => (
-              <li key={item.productId}>{item.productName}: {item.quantitySold} — Giá trị xuất: {formatValue(item.totalRevenue)}</li>
+              <li key={item.productId}>{item.sku} — {item.productName}: {item.quantitySold} — Giá trị xuất: {formatValue(item.totalRevenue)}</li>
             ))}</ul>
           )}
         </>}

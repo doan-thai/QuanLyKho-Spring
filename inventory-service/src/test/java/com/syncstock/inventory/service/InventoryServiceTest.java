@@ -81,7 +81,7 @@ class InventoryServiceTest {
             return null;
         }).when(eventPublisher).publishEvent(any(com.syncstock.inventory.event.ImportCompletedEvent.class));
         normalProduct = Product.builder()
-                .id(1)
+                .id(1).sku("DELL-1")
                 .name("Laptop Dell XPS 15")
                 .category("Điện tử")
                 .unit("Cái")
@@ -114,6 +114,7 @@ class InventoryServiceTest {
 
         List<StockItemResponse> list = pagedResult.getData();
         assertEquals(2, list.size());
+        assertEquals("DELL-1", list.get(0).getSku());
         assertFalse(list.get(0).isLowStock()); // 50 >= 10
         assertTrue(list.get(1).isLowStock());  // 3 < 5
     }
@@ -124,6 +125,7 @@ class InventoryServiceTest {
         StockTransactionResponse mockResp = new StockTransactionResponse(
                 10,
                 1,
+                "DELL-1",
                 "Laptop Dell XPS 15",
                 5,
                 BigDecimal.valueOf(15000000),

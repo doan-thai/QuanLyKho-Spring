@@ -41,7 +41,7 @@ abstract class ImportValidationContract {
 
     @BeforeEach
     void prepare() {
-        product = products.save(Product.builder().name("validation-" + UUID.randomUUID()).category("test")
+        product = products.save(Product.builder().sku("TEST-" + java.util.UUID.randomUUID().toString().toUpperCase(java.util.Locale.ROOT)).name("validation-" + UUID.randomUUID()).category("test")
                 .unit("item").stock(10).minStock(0).build());
         key = UUID.randomUUID().toString();
         receipts = count("import_receipts"); history = count("stock_transactions");

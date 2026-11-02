@@ -60,7 +60,7 @@ class ConcurrentStockExportIntegrationTest {
     @DisplayName("Xuất kho đồng thời: 10 threads cùng xuất 1 sản phẩm -> Không bị Race Condition (âm kho)")
     void testConcurrentStockExport_ShouldPreventNegativeStockAndDataCorruption() throws InterruptedException {
         // Chuẩn bị 1 sản phẩm có tồn kho ban đầu = 10
-        Product product = productRepository.save(Product.builder()
+        Product product = productRepository.save(Product.builder().sku("TEST-" + java.util.UUID.randomUUID().toString().toUpperCase(java.util.Locale.ROOT))
                 .name("Sản phẩm Test Concurrent " + System.currentTimeMillis())
                 .category("Điện tử")
                 .unit("Cái")

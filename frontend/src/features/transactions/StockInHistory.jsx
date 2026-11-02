@@ -41,6 +41,7 @@ export default function StockInHistory() {
         const matchTab = activeLogType === "ALL" || itemType === activeLogType;
         const searchLower = searchTerm.toLowerCase();
         const matchSearch =
+            String(item.sku || "").toLowerCase().includes(searchLower) ||
             String(item.id || "")
                 .toLowerCase()
                 .includes(searchLower) ||
@@ -96,7 +97,7 @@ export default function StockInHistory() {
                     <input
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
-                        placeholder="Tìm theo mã giao dịch hoặc tên sản phẩm..."
+                        placeholder="Tìm theo mã giao dịch, SKU hoặc tên sản phẩm..."
                         className="w-full pl-14 pr-6 h-16 bg-slate-50 border-2 border-transparent focus:border-blue-500/20 focus:bg-white rounded-2xl text-lg font-bold text-slate-900 outline-none transition-all placeholder:text-slate-400"
                     />
                 </div>
@@ -162,7 +163,7 @@ export default function StockInHistory() {
                                                 #{item.id}
                                             </td>
                                             <td className="px-6 py-5 text-lg font-black text-slate-900 uppercase tracking-tighter">
-                                                {item.productName || "-"}
+                                                {item.sku} — {item.productName || "-"}
                                             </td>
                                             <td className="px-6 py-5 text-center">
                                                 <span
@@ -231,7 +232,7 @@ export default function StockInHistory() {
                                         reason: selectedTransaction.note || "Hệ thống ghi nhận",
                                         // Vì bảng lịch sử hiện theo từng dòng SP, ta gói nó vào array items để in
                                         items: [{
-                                            sku: selectedTransaction.productId, 
+                                            sku: selectedTransaction.sku,
                                             name: selectedTransaction.productName,
                                             quantity: selectedTransaction.quantity
                                         }]

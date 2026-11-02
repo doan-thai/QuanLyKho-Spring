@@ -83,7 +83,7 @@ class AfterCommitEventPublishingIntegrationTest {
     @Test
     @DisplayName("C-06: importStock commit thành công -> Publish ImportCompletedEvent lên RabbitMQ sau commit")
     void importStock_CommitSuccess_ShouldPublishEventToRabbitMQ() {
-        Product product = productRepository.save(Product.builder()
+        Product product = productRepository.save(Product.builder().sku("TEST-" + java.util.UUID.randomUUID().toString().toUpperCase(java.util.Locale.ROOT))
                 .name("Sản phẩm Nhập Kho Test " + System.currentTimeMillis())
                 .category("Gia dụng")
                 .unit("Bộ")
@@ -122,7 +122,7 @@ class AfterCommitEventPublishingIntegrationTest {
     @Test
     @DisplayName("C-06: Transaction bị Rollback -> KHÔNG publish bất kỳ sự kiện nào lên RabbitMQ")
     void importStock_Rollback_ShouldNotPublishEventToRabbitMQ() {
-        Product product = productRepository.save(Product.builder()
+        Product product = productRepository.save(Product.builder().sku("TEST-" + java.util.UUID.randomUUID().toString().toUpperCase(java.util.Locale.ROOT))
                 .name("Sản phẩm Rollback Test " + System.currentTimeMillis())
                 .category("Gia dụng")
                 .unit("Bộ")

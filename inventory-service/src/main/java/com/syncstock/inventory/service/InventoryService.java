@@ -70,6 +70,7 @@ public class InventoryService {
                 .map(p -> StockItemResponse.builder()
                         .id(p.getId())
                         .name(p.getName())
+                        .sku(p.getSku())
                         .category(p.getCategory())
                         .unit(p.getUnit())
                         .stock(p.getStock())

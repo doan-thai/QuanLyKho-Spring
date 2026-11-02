@@ -62,7 +62,7 @@ class ReceiptConstraintsIntegrationTest {
         jdbc.update("DELETE FROM import_receipts");
         jdbc.update("DELETE FROM export_receipts");
         jdbc.update("DELETE FROM products");
-        jdbc.update("INSERT INTO products(category,min_stock,name,stock,unit,version) VALUES ('test',0,'product',10,'item',0)");
+        jdbc.update("INSERT INTO products(sku,category,min_stock,name,stock,unit,version) VALUES ('TEST-RECEIPT','test',0,'product',10,'item',0)");
         productId = jdbc.queryForObject("SELECT id FROM products", Integer.class);
     }
 

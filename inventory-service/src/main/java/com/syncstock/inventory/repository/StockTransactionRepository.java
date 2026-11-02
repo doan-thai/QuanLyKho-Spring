@@ -16,14 +16,14 @@ import java.util.List;
 public interface StockTransactionRepository extends JpaRepository<StockTransaction, Integer> {
 
     @Query("SELECT new com.syncstock.inventory.dto.StockTransactionResponse(" +
-           "t.id, t.productId, p.name, t.quantity, t.unitPrice, t.supplierId, " +
+           "t.id, t.productId, p.name, p.sku, t.quantity, t.unitPrice, t.supplierId, " +
            "t.transactionType, t.transactionDate, t.note) " +
            "FROM StockTransaction t LEFT JOIN Product p ON t.productId = p.id " +
            "ORDER BY t.transactionDate DESC, t.id DESC")
     List<StockTransactionResponse> findTransactionHistory(Pageable pageable);
 
     @Query(value = "SELECT new com.syncstock.inventory.dto.StockTransactionResponse(" +
-           "t.id, t.productId, p.name, t.quantity, t.unitPrice, t.supplierId, " +
+           "t.id, t.productId, p.name, p.sku, t.quantity, t.unitPrice, t.supplierId, " +
            "t.transactionType, t.transactionDate, t.note) " +
            "FROM StockTransaction t LEFT JOIN Product p ON t.productId = p.id " +
            "ORDER BY t.transactionDate DESC, t.id DESC",
@@ -31,7 +31,7 @@ public interface StockTransactionRepository extends JpaRepository<StockTransacti
     Page<StockTransactionResponse> findTransactionHistoryPage(Pageable pageable);
 
     @Query(value = "SELECT new com.syncstock.inventory.dto.StockTransactionResponse(" +
-           "t.id, t.productId, p.name, t.quantity, t.unitPrice, t.supplierId, " +
+           "t.id, t.productId, p.name, p.sku, t.quantity, t.unitPrice, t.supplierId, " +
            "t.transactionType, t.transactionDate, t.note) " +
            "FROM StockTransaction t LEFT JOIN Product p ON t.productId = p.id " +
            "WHERE (:fromDate IS NULL OR t.transactionDate >= :fromDate) " +

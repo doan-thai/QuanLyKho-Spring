@@ -15,7 +15,7 @@ export default function AddStockItemForm({ products = [], isLoading, onAdd, onCl
     const keyword = searchTerm.toLowerCase();
     return products.filter((product) =>
       product.name?.toLowerCase().includes(keyword) ||
-      String(product.id || '').includes(keyword)
+      product.sku?.toLowerCase().includes(keyword)
     );
   }, [products, searchTerm]);
 
@@ -31,7 +31,7 @@ export default function AddStockItemForm({ products = [], isLoading, onAdd, onCl
 
     onAdd({
       productId: selectedProduct.id,
-      sku: `SP-${selectedProduct.id}`,
+      sku: selectedProduct.sku,
       name: selectedProduct.name,
       category: selectedProduct.category,
       quantity: Math.max(1, quantity),
@@ -47,7 +47,7 @@ export default function AddStockItemForm({ products = [], isLoading, onAdd, onCl
           type="text"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="Tìm theo tên hoặc mã sản phẩm..."
+          placeholder="Tìm theo tên hoặc SKU..."
           className="w-full h-12 px-4 bg-slate-50 border border-slate-200 rounded-xl font-bold outline-none"
         />
       </div>
@@ -70,7 +70,7 @@ export default function AddStockItemForm({ products = [], isLoading, onAdd, onCl
               }`}
             >
               <p className="font-black text-slate-800 truncate">{product.name}</p>
-              <p className="text-xs text-slate-500 font-bold">SP-{product.id} • {product.category}</p>
+              <p className="text-xs text-slate-500 font-bold">{product.sku} • {product.category}</p>
             </button>
           ))
         )}

@@ -36,6 +36,7 @@ const normalizeText = (value) =>
         .toLowerCase();
 
 const defaultForm = {
+    sku: '',
     name: '',
     category: '',
     unit: '',
@@ -65,15 +66,16 @@ export default function ProductList() {
     const fileInputRef = useRef(null);
 
     const { data: pagedResult, isLoading, isError, refetch } = useQuery({
-        queryKey: ['products', currentPage, searchName, activeFilters.category],
+        queryKey: ['products', currentPage, searchName, searchProductId, activeFilters.category],
         queryFn: async () => {
             const params = {
                 pageNumber: currentPage,
                 pageSize: PAGE_SIZE
             };
             if (searchName.trim()) {
-                params.searchName = searchName.trim();
+                params.search = searchName.trim();
             }
+            if (searchProductId.trim()) params.sku = searchProductId.trim();
             if (activeFilters.category && activeFilters.category !== 'Tất cả') {
                 params.category = activeFilters.category;
             }
@@ -139,11 +141,11 @@ export default function ProductList() {
 
             const matchesName =
                 lowerName === '' ||
-                product.name?.toLowerCase().includes(lowerName);
+                product.name?.toLowerCase().includes(lowerName) || product.sku?.toLowerCase().includes(lowerName);
 
             const matchesProductId =
                 lowerProductId === '' ||
-                String(product.id || '').toLowerCase().includes(lowerProductId);
+                String(product.sku || '').toLowerCase().includes(lowerProductId);
 
             const matchesCategory =
                 activeFilters.category === 'Tất cả' ||
@@ -205,6 +207,7 @@ export default function ProductList() {
 
         setEditingProduct(product);
         setProductForm({
+            sku: product.sku || '',
             name: product.name || '',
             category: product.category || '',
             unit: product.unit || '',
@@ -278,8 +281,14 @@ export default function ProductList() {
             return;
         }
 
+        const sku = productForm.sku.trim().toUpperCase();
+        if (!/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(sku) || (!editingProduct && /^SP-[0-9]+$/.test(sku))) {
+            toast.warning('SKU bắt buộc, tối đa 64 ký tự A-Z, 0-9, . _ -; SP-<số> dành cho sản phẩm cũ');
+            return;
+        }
         const payload = {
             id: editingProduct?.id || 0,
+            sku: productForm.sku.trim().toUpperCase(),
             name: productForm.name.trim(),
             category: productForm.category.trim(),
             unit: productForm.unit.trim(),
@@ -368,17 +377,17 @@ export default function ProductList() {
                         <Search size={20} className="text-slate-400" />
                         <input
                             className="w-full bg-transparent border-none focus:ring-0 text-base py-2 font-bold outline-none"
-                            placeholder="Tìm theo tên sản phẩm..."
+                            placeholder="Tìm theo tên hoặc SKU..."
                             value={searchName}
                             onChange={(e) => setSearchName(e.target.value)}
                         />
                     </div>
 
                     <div className="flex items-center gap-3 px-4 border border-slate-100 rounded-lg">
-                        <span className="text-xs font-black uppercase tracking-widest text-slate-400">ID</span>
+                        <span className="text-xs font-black uppercase tracking-widest text-slate-400">SKU</span>
                         <input
                             className="w-full bg-transparent border-none focus:ring-0 text-base py-2 font-bold outline-none"
-                            placeholder="Tìm theo ID sản phẩm"
+                            placeholder="Nhập SKU chính xác"
                             value={searchProductId}
                             onChange={(e) => setSearchProductId(e.target.value)}
                         />
@@ -467,7 +476,7 @@ export default function ProductList() {
                                             </div>
                                             <div>
                                                 <p className="font-black text-slate-900 text-base uppercase">{product.name}</p>
-                                                <p className="text-[10px] text-[#003d9b] font-black font-mono">ID: {product.id}</p>
+                                                <p className="font-mono text-sm">{product.sku}</p>
                                                 <p className="text-[10px] text-slate-500 font-semibold uppercase">{product.category} • {product.unit}</p>
                                             </div>
                                         </div>
@@ -575,6 +584,12 @@ export default function ProductList() {
                 title={editingProduct ? 'Chỉnh sửa sản phẩm' : 'Thêm sản phẩm'}
             >
                 <form onSubmit={handleSubmitProduct} className="space-y-4">
+                    <div className="space-y-2">
+                        <label htmlFor="product-sku" className="text-xs font-black uppercase tracking-widest text-slate-500">SKU</label>
+                        <input id="product-sku" required maxLength={64} readOnly={!!editingProduct}
+                            value={productForm.sku} onChange={(e) => handleProductFormChange('sku', e.target.value)}
+                            className="w-full h-11 px-3 border border-slate-200 rounded-lg" />
+                    </div>
                     <div className="space-y-2">
                         <label className="text-xs font-black uppercase tracking-widest text-slate-500">Tên sản phẩm</label>
                         <input

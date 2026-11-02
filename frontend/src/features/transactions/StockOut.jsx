@@ -168,7 +168,7 @@ export default function StockOut() {
                 date: receiptPrintDate(response),
                 partnerName: customer,
                 note: variables.note,
-                items: variables.items.map(item => ({ ...items.find(row => row.productId === item.productId), ...item, importPrice: item.price, exportPrice: item.price })), // copy danh sách sản phẩm
+                items: variables.items.map(item => ({ ...items.find(row => row.productId === item.productId), ...item, sku: products.find(product => product.id === item.productId)?.sku || items.find(row => row.productId === item.productId)?.sku, importPrice: item.price, exportPrice: item.price })), // copy danh sách sản phẩm
             });
 
             draftId.current = crypto.randomUUID();
@@ -410,8 +410,7 @@ export default function StockOut() {
                                                 className="hover:bg-surface-container-low/40 transition-colors"
                                             >
                                                 <td className="px-8 py-6 font-mono text-sm font-bold text-primary">
-                                                    {item.sku ||
-                                                        `SP-${item.productId}`}
+                                                    {products.find(product => product.id === item.productId)?.sku || item.sku || "—"}
                                                 </td>
                                                 <td className="px-8 py-6">
                                                     <p className="text-base font-bold text-slate-900 mb-1">

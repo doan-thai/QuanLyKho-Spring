@@ -39,7 +39,7 @@ abstract class ReceiptIdempotencyContract {
     }
 
     private Product product() {
-        return products.save(Product.builder().name(UUID.randomUUID().toString()).category("test")
+        return products.save(Product.builder().sku("TEST-" + java.util.UUID.randomUUID().toString().toUpperCase(java.util.Locale.ROOT)).name(UUID.randomUUID().toString()).category("test")
                 .unit("piece").stock(100).minStock(0).build());
     }
 

@@ -63,7 +63,7 @@ class ImportOutboxIntegrationTest {
     @Autowired PlatformTransactionManager transactions;
 
     private ImportRequest request() {
-        Product product = products.save(Product.builder().name("Outbox " + UUID.randomUUID())
+        Product product = products.save(Product.builder().sku("TEST-" + java.util.UUID.randomUUID().toString().toUpperCase(java.util.Locale.ROOT)).name("Outbox " + UUID.randomUUID())
                 .category("Test").unit("Cái").stock(5).minStock(0).build());
         return ImportRequest.builder().code("PN-" + UUID.randomUUID()).supplierId(42)
                 .items(List.of(StockItemRequest.builder().productId(product.getId())

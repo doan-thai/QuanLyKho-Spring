@@ -33,7 +33,7 @@ class FlywayMigrationTest {
         flyway.clean();
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(5, result.migrationsExecuted);
+        assertEquals(6, result.migrationsExecuted);
 
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement()) {
@@ -64,6 +64,7 @@ class FlywayMigrationTest {
                     if (!sql.isBlank()) stmt.execute(sql);
                 }
             }
+            stmt.execute("INSERT INTO products(id,category,min_stock,name,stock,unit) VALUES (7,'C',0,'Same',3,'item'),(8,'C',0,'Same',4,'item')");
             stmt.execute("INSERT INTO categories (name) VALUES ('Điện tử')");
         }
 
@@ -76,7 +77,13 @@ class FlywayMigrationTest {
 
         MigrateResult result = flyway.migrate();
         assertTrue(result.success);
-        assertEquals(4, result.migrationsExecuted);
+        assertEquals(5, result.migrationsExecuted);
+        try (var conn = ds.getConnection(); var stmt = conn.createStatement();
+             var rows = stmt.executeQuery("SELECT id,sku,stock FROM products ORDER BY id")) {
+            assertTrue(rows.next()); assertEquals(7, rows.getInt("id")); assertEquals("SP-7", rows.getString("sku")); assertEquals(3, rows.getInt("stock"));
+            assertTrue(rows.next()); assertEquals(8, rows.getInt("id")); assertEquals("SP-8", rows.getString("sku")); assertEquals(4, rows.getInt("stock"));
+            assertFalse(rows.next());
+        }
 
         try (Connection conn = ds.getConnection();
              Statement stmt = conn.createStatement();

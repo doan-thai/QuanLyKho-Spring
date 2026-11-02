@@ -30,6 +30,8 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import org.springframework.dao.DataIntegrityViolationException;
 import java.util.Set;
 import java.util.UUID;
 
@@ -54,6 +56,11 @@ public class ProductService {
 
     @Transactional(readOnly = true)
     public PagedResult<Product> getProducts(String searchName, String category, int pageNumber, int pageSize) {
+        return getProducts(searchName, category, pageNumber, pageSize, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public PagedResult<Product> getProducts(String searchName, String category, int pageNumber, int pageSize, String search, String sku) {
         int safePageNumber = Math.max(1, pageNumber);
         int safePageSize = Math.max(1, Math.min(pageSize, 500));
 
@@ -63,6 +70,13 @@ public class ProductService {
             if (searchName != null && !searchName.trim().isEmpty()) {
                 predicates.add(cb.like(cb.lower(root.get("name")), "%" + searchName.trim().toLowerCase() + "%"));
             }
+
+            if (search != null && !search.isBlank()) {
+                String term = search.trim().toLowerCase(Locale.ROOT).replace("!", "!!").replace("%", "!%").replace("_", "!_");
+                predicates.add(cb.or(cb.like(cb.lower(root.get("name")), "%" + term + "%", '!'),
+                        cb.like(cb.lower(root.get("sku")), "%" + term + "%", '!')));
+            }
+            if (sku != null) predicates.add(cb.equal(root.get("sku"), normalizeSku(sku)));
 
             if (category != null && !category.trim().isEmpty() && !category.equalsIgnoreCase("Tất cả")) {
                 predicates.add(cb.equal(cb.lower(root.get("category")), category.trim().toLowerCase()));
@@ -96,7 +110,11 @@ public class ProductService {
 
     @Transactional
     public Product createProduct(ProductUpsertRequest request) {
+        String sku = normalizeSku(request.getSku());
+        if (sku.matches("SP-[0-9]+")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "SKU SP-<số> dành riêng cho sản phẩm cũ.");
+        if (productRepository.existsBySku(sku)) throw skuConflict();
         Product product = Product.builder()
+                .sku(sku)
                 .name(request.getName().trim())
                 .category(request.getCategory().trim())
                 .unit(request.getUnit().trim())
@@ -105,13 +123,25 @@ public class ProductService {
                 .imageUrl(request.getImageUrl() != null && !request.getImageUrl().trim().isEmpty() ? request.getImageUrl().trim() : null)
                 .build();
 
-        return productRepository.save(product);
+        try {
+            return productRepository.saveAndFlush(product);
+        } catch (DataIntegrityViolationException error) {
+            Throwable cause = error;
+            while (cause != null) {
+                if (cause.getMessage() != null && cause.getMessage().toLowerCase(Locale.ROOT).contains("uk_products_sku")) throw skuConflict();
+                cause = cause.getCause();
+            }
+            throw error;
+        }
     }
 
     @Transactional
     public void updateProduct(Integer id, ProductUpsertRequest request) {
         Product product = getProductById(id);
 
+        if (!product.getSku().equals(normalizeSku(request.getSku()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Không được thay đổi SKU sản phẩm.");
+        }
         product.setName(request.getName().trim());
         product.setCategory(request.getCategory().trim());
         product.setUnit(request.getUnit().trim());
@@ -138,6 +168,18 @@ public class ProductService {
             );
         }
         productRepository.delete(product);
+    }
+
+    private static String normalizeSku(String value) {
+        String sku = value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+        if (!sku.matches("[A-Z0-9][A-Z0-9._-]{0,63}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "SKU bắt buộc, tối đa 64 ký tự A-Z, 0-9, dấu chấm, gạch dưới hoặc gạch ngang.");
+        }
+        return sku;
+    }
+
+    private static ResponseStatusException skuConflict() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "SKU đã tồn tại.");
     }
 
     public UploadImageResponse uploadProductImage(MultipartFile file) {

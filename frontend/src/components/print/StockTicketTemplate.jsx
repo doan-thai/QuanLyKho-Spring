@@ -41,7 +41,7 @@ const StockTicketTemplate = forwardRef(({ ticketData, type = "OUT" }, ref) => {
                     {ticketData.items?.map((item, index) => (
                         <tr key={index}>
                             <td className="border border-black p-2 text-center">{index + 1}</td>
-                            <td className="border border-black p-2">{item.sku || `SP-${item.productId}`}</td>
+                            <td className="border border-black p-2">{item.sku || "—"}</td>
                             <td className="border border-black p-2">{item.name}</td>
                             <td className="border border-black p-2 text-center">{item.quantity}</td>
                         </tr>

@@ -81,6 +81,59 @@ class MySqlConstraintMigrationTest {
         }
     }
 
+    @Test
+    void skuBackfillKeepsSameNameProductsSeparateAndEnforcesCanonicalUniqueSku() {
+        jdbc.update("INSERT INTO products(category,min_stock,name,stock,unit) VALUES ('test',0,'legacy',20,'item')");
+        flyway("latest").migrate();
+        var rows = jdbc.queryForList("SELECT id,sku,stock FROM products ORDER BY id");
+        assertEquals(2, rows.size());
+        for (var row : rows) assertEquals("SP-" + row.get("id"), row.get("sku"));
+        assertEquals(30, jdbc.queryForObject("SELECT SUM(stock) FROM products", Integer.class));
+        jdbc.update("INSERT INTO products(sku,category,min_stock,name,stock,unit) VALUES ('ABC-1','test',0,'legacy',0,'item')");
+        assertThrows(org.springframework.dao.DuplicateKeyException.class, () -> jdbc.update(
+                "INSERT INTO products(sku,category,min_stock,name,stock,unit) VALUES ('ABC-1','test',0,'legacy',0,'item')"));
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update(
+                "INSERT INTO products(sku,category,min_stock,name,stock,unit) VALUES ('abc-1','test',0,'legacy',0,'item')"));
+        for (String invalid : new String[]{"", "A B", "ABC ", "ABC\n", "é", "-ABC"}) {
+            assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update(
+                    "INSERT INTO products(sku,category,min_stock,name,stock,unit) VALUES (?,'test',0,'legacy',0,'item')", invalid));
+        }
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> jdbc.update(
+                "INSERT INTO products(category,min_stock,name,stock,unit) VALUES ('test',0,'legacy',0,'item')"));
+    }
+
+    @Test
+    void refusesExistingSkuColumnWithoutOverwritingItsData() {
+        flyway("5").migrate();
+        jdbc.execute("ALTER TABLE products ADD COLUMN sku VARCHAR(64)");
+        jdbc.update("UPDATE products SET sku='EXISTING'");
+        assertThrows(FlywayException.class, () -> flyway("latest").migrate());
+        assertEquals("EXISTING", jdbc.queryForObject("SELECT sku FROM products", String.class));
+    }
+
+    @Test
+    void concurrentWritersCannotInsertTheSameSku() throws Exception {
+        flyway("latest").migrate();
+        var barrier = new java.util.concurrent.CyclicBarrier(2);
+        try (var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<Boolean> insert = () -> {
+                barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                try {
+                    jdbc.update("INSERT INTO products(sku,category,min_stock,name,stock,unit) VALUES ('RACE-SKU','test',0,'same',0,'item')");
+                    return true;
+                } catch (org.springframework.dao.DuplicateKeyException expected) {
+                    return false;
+                }
+            };
+            var first = workers.submit(insert);
+            var second = workers.submit(insert);
+            int inserted = (first.get(30, java.util.concurrent.TimeUnit.SECONDS) ? 1 : 0)
+                    + (second.get(30, java.util.concurrent.TimeUnit.SECONDS) ? 1 : 0);
+            assertEquals(1, inserted);
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM products WHERE sku='RACE-SKU'", Integer.class));
+        }
+    }
+
     private String rootMessage(Throwable error) {
         while (error.getCause() != null) error = error.getCause();
         return error.getMessage();

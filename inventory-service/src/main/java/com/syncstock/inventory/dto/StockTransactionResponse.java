@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
 public class StockTransactionResponse {
     private Integer id;
     private Integer productId;
+    private String sku;
     private String productName;
     private Integer quantity;
     private BigDecimal unitPrice;
@@ -25,6 +26,13 @@ public class StockTransactionResponse {
     private LocalDateTime date;
     private LocalDateTime transactionDate;
     private String note;
+
+    public StockTransactionResponse(Integer id, Integer productId, String productName, String sku,
+            Integer quantity, BigDecimal unitPrice, Integer supplierId, String transactionType,
+            LocalDateTime transactionDate, String note) {
+        this(id, productId, productName, quantity, unitPrice, supplierId, transactionType, transactionDate, note);
+        this.sku = sku;
+    }
 
     public StockTransactionResponse(
             Integer id,
