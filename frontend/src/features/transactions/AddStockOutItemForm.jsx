@@ -13,7 +13,7 @@ export default function AddStockOutItemForm({ products = [], isLoading, onAdd, o
 
         return products.filter((product) =>
             product.name?.toLowerCase().includes(keyword) ||
-            String(product.id || '').includes(keyword)
+            product.sku?.toLowerCase().includes(keyword)
         );
     }, [searchTerm, products]);
 
@@ -30,7 +30,7 @@ export default function AddStockOutItemForm({ products = [], isLoading, onAdd, o
 
         onAdd({
             productId: selectedProduct.id,
-            sku: `SP-${selectedProduct.id}`,
+            sku: selectedProduct.sku,
             name: selectedProduct.name,
             category: selectedProduct.category,
             currentStock: selectedProduct.stock,
@@ -47,7 +47,7 @@ export default function AddStockOutItemForm({ products = [], isLoading, onAdd, o
                     <span className="material-symbols-outlined absolute left-4 top-1/2 -translate-y-1/2 text-slate-400">search</span>
                     <input
                         type="text"
-                        placeholder="Gõ tên hoặc mã sản phẩm để tìm..."
+                        placeholder="Gõ tên hoặc SKU để tìm..."
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
                         className="w-full h-14 pl-12 pr-4 bg-slate-50/50 border border-slate-200 rounded-xl text-base font-bold text-slate-700 outline-none focus:ring-2 focus:ring-[#003d9b]/20 focus:border-[#003d9b] transition-all"
@@ -77,7 +77,7 @@ export default function AddStockOutItemForm({ products = [], isLoading, onAdd, o
                                 <div className="flex justify-between items-center h-full gap-4">
                                     <div className="min-w-0">
                                         <p className="font-black text-slate-900 text-base mb-0.5 leading-tight truncate">{product.name}</p>
-                                        <p className="text-sm font-bold text-slate-500">SP-{product.id}</p>
+                                        <p className="text-sm font-bold text-slate-500">{product.sku}</p>
                                     </div>
                                     <div className="text-right">
                                         <p className="text-sm font-bold text-slate-400 uppercase mb-0.5">Tồn kho</p>

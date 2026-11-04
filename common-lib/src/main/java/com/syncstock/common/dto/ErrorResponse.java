@@ -1,5 +1,6 @@
 package com.syncstock.common.dto;
 
+import com.syncstock.common.time.BusinessTime;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -25,7 +26,7 @@ public class ErrorResponse {
                 .title(message)
                 .message(message)
                 .status(status)
-                .timestamp(LocalDateTime.now())
+                .timestamp(BusinessTime.now())
                 .build();
     }
 }

@@ -52,7 +52,7 @@ public class UserService {
             throw new AppException(HttpStatus.BAD_REQUEST, "Chỉ được phép tạo tài khoản với vai trò ThuKho hoặc KeToan.");
         }
 
-        String passwordHash = passwordEncoder.encode(request.getPassword().trim());
+        String passwordHash = passwordEncoder.encode(request.getPassword());
 
         User user = User.builder()
                 .username(username)
@@ -95,6 +95,10 @@ public class UserService {
 
         if (id.equals(currentUserId) && Boolean.FALSE.equals(request.getIsActive())) {
             throw new AppException(HttpStatus.BAD_REQUEST, "Không thể tự khóa tài khoản của chính mình.");
+        }
+
+        if (SecurityConstants.ROLE_ADMIN.equalsIgnoreCase(user.getRole())) {
+            throw new AppException(HttpStatus.BAD_REQUEST, "Không thể thay đổi trạng thái của tài khoản Admin.");
         }
 
         user.setIsActive(request.getIsActive());

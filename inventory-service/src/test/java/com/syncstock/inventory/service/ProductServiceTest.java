@@ -24,6 +24,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.file.Path;
+import java.io.ByteArrayOutputStream;
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.util.List;
 import java.util.Optional;
 
@@ -53,7 +56,7 @@ class ProductServiceTest {
         ReflectionTestUtils.setField(productService, "uploadDir", tempUploadDir.toString());
 
         sampleProduct = Product.builder()
-                .id(1)
+                .id(1).sku("DELL-1")
                 .name("Laptop Dell XPS 15")
                 .category("Điện tử")
                 .unit("Cái")
@@ -105,7 +108,7 @@ class ProductServiceTest {
     @Test
     @DisplayName("createProduct: Lưu sản phẩm mới thành công")
     void createProduct_ShouldSaveAndReturnProduct() {
-        ProductUpsertRequest request = ProductUpsertRequest.builder()
+        ProductUpsertRequest request = ProductUpsertRequest.builder().sku("DELL-1")
                 .name("Bàn phím cơ Logitech")
                 .category("Điện tử")
                 .unit("Cái")
@@ -114,7 +117,7 @@ class ProductServiceTest {
                 .imageUrl("/images/keyboard.png")
                 .build();
 
-        when(productRepository.save(any(Product.class))).thenAnswer(invocation -> {
+        when(productRepository.saveAndFlush(any(Product.class))).thenAnswer(invocation -> {
             Product p = invocation.getArgument(0);
             p.setId(2);
             return p;
@@ -135,7 +138,7 @@ class ProductServiceTest {
         when(stockTransactionRepository.existsByProductId(1)).thenReturn(false);
 
         ProductUpsertRequest request = ProductUpsertRequest.builder()
-                .id(1)
+                .id(1).sku("DELL-1")
                 .name("Laptop Dell XPS 15 Updated")
                 .category("Điện tử")
                 .unit("Cái")
@@ -159,7 +162,7 @@ class ProductServiceTest {
         when(stockTransactionRepository.existsByProductId(1)).thenReturn(true);
 
         ProductUpsertRequest request = ProductUpsertRequest.builder()
-                .id(1)
+                .id(1).sku("DELL-1")
                 .name("Laptop Dell Updated")
                 .category("Điện tử")
                 .unit("Chiếc")
@@ -237,8 +240,10 @@ class ProductServiceTest {
 
     @Test
     @DisplayName("uploadProductImage: File ảnh hợp lệ -> Lưu file và trả về URL")
-    void uploadImage_ValidFile_ShouldSucceed() {
-        MockMultipartFile validFile = new MockMultipartFile("file", "photo.jpg", "image/jpeg", "image-content".getBytes());
+    void uploadImage_ValidFile_ShouldSucceed() throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(new BufferedImage(2, 3, BufferedImage.TYPE_INT_RGB), "jpeg", bytes));
+        MockMultipartFile validFile = new MockMultipartFile("file", "photo.jpg", "image/jpeg", bytes.toByteArray());
 
         UploadImageResponse response = productService.uploadProductImage(validFile);
 
@@ -246,5 +251,46 @@ class ProductServiceTest {
         assertTrue(response.getUrl().startsWith("/images/"));
         assertTrue(response.getUrl().endsWith(".jpg"));
         assertEquals("Upload ảnh thành công!", response.getMessage());
+    }
+
+    @Test
+    void normalizesSkuAndRejectsDuplicateIgnoringCase() {
+        var request = ProductUpsertRequest.builder().sku("  dell-1  ").name("Same name").category("C").unit("U").build();
+        when(productRepository.saveAndFlush(any(Product.class))).thenAnswer(call -> call.getArgument(0));
+        assertEquals("DELL-1", productService.createProduct(request).getSku());
+        when(productRepository.existsBySku("DELL-1")).thenReturn(true);
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> productService.createProduct(request)).getStatusCode());
+        verify(productRepository, times(1)).saveAndFlush(any(Product.class));
+    }
+
+    @Test
+    void rejectsMissingInvalidAndReservedSku() {
+        for (String sku : new String[]{"", " ", "a b", "É", "-ABC", "A".repeat(65), "sp-12"}) {
+            var request = ProductUpsertRequest.builder().sku(sku).build();
+            assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+                    () -> productService.createProduct(request)).getStatusCode());
+        }
+        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+                () -> productService.createProduct(ProductUpsertRequest.builder().build())).getStatusCode());
+        verifyNoInteractions(productRepository);
+    }
+
+    @Test
+    void skuIsImmutableEvenWithoutHistory() {
+        when(productRepository.findById(1)).thenReturn(Optional.of(sampleProduct));
+        var request = ProductUpsertRequest.builder().sku("NEW-SKU").build();
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> productService.updateProduct(1, request)).getStatusCode());
+        assertEquals("DELL-1", sampleProduct.getSku());
+        verify(productRepository, never()).save(any());
+    }
+
+    @Test
+    void concurrentUniqueConstraintFailureIsConflict() {
+        var request = ProductUpsertRequest.builder().sku("DELL-1").name("P").category("C").unit("U").build();
+        when(productRepository.saveAndFlush(any())).thenThrow(new org.springframework.dao.DataIntegrityViolationException("uk_products_sku"));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> productService.createProduct(request)).getStatusCode());
     }
 }

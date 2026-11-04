@@ -39,6 +39,9 @@ class DataSeederTest {
     @Mock
     private PasswordEncoder passwordEncoder;
 
+    @Mock
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
     @InjectMocks
     private DataSeeder dataSeeder;
 
@@ -148,5 +151,14 @@ class DataSeederTest {
         verify(userRepository).save(captor.capture());
         assertFalse(captor.getValue().getPasswordHash().contains(plainPassword),
                 "Plaintext password must NOT appear in the stored hash");
+    }
+    @Test
+    void run_AdminWithDifferentUsernameExists_ShouldSkip() {
+        when(userRepository.existsByUsername("admin")).thenReturn(false);
+        when(userRepository.existsByRole("Admin")).thenReturn(true);
+        dataSeeder.run();
+        verify(userRepository, never()).save(any());
+        verify(jdbcTemplate).queryForObject(
+                "SELECT id FROM admin_bootstrap_lock WHERE id = 1 FOR UPDATE", Integer.class);
     }
 }

@@ -22,6 +22,7 @@ RUN mvn clean package -pl common-lib,report-service -am -DskipTests
 # Stage 2: Runtime stage
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
+ENV AUTH_SERVICE_URL=http://auth-service:8080
 
 # Create non-root user for security
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup

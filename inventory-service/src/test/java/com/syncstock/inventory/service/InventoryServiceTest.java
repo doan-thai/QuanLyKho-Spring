@@ -2,6 +2,7 @@ package com.syncstock.inventory.service;
 
 import com.syncstock.inventory.dto.ExportRequest;
 import com.syncstock.inventory.dto.ImportRequest;
+import com.syncstock.inventory.dto.PagedResult;
 import com.syncstock.inventory.dto.ReceiptResponse;
 import com.syncstock.inventory.dto.StockItemRequest;
 import com.syncstock.inventory.dto.StockItemResponse;
@@ -21,7 +22,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -52,7 +55,16 @@ class InventoryServiceTest {
     private StockTransactionRepository stockTransactionRepository;
 
     @Mock
-    private RabbitTemplate rabbitTemplate;
+    private ImportOutbox outbox;
+
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
+
+    @Mock
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
+
+    @Mock
+    private com.syncstock.inventory.client.SupplierClient supplierClient;
 
     @InjectMocks
     private InventoryService inventoryService;
@@ -62,8 +74,14 @@ class InventoryServiceTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(supplierClient.requireActive(1)).thenReturn(new com.syncstock.inventory.client.SupplierClient.Supplier(1, "Supplier", true));
+        org.mockito.Mockito.lenient().doAnswer(invocation -> {
+            com.syncstock.inventory.event.ImportCompletedEvent event = invocation.getArgument(0);
+            inventoryService.handleImportCompletedEvent(event);
+            return null;
+        }).when(eventPublisher).publishEvent(any(com.syncstock.inventory.event.ImportCompletedEvent.class));
         normalProduct = Product.builder()
-                .id(1)
+                .id(1).sku("DELL-1")
                 .name("Laptop Dell XPS 15")
                 .category("Điện tử")
                 .unit("Cái")
@@ -82,24 +100,32 @@ class InventoryServiceTest {
     }
 
     @Test
-    @DisplayName("getStockOverview: Tính toán chính xác trường isLowStock (stock < minStock)")
+    @DisplayName("getStockOverview: Phân trang và tính toán chính xác trường isLowStock (stock < minStock) kèm totalRecords")
     void getStockOverview_ShouldCalculateIsLowStock() {
-        when(productRepository.findAllByOrderByIdAsc()).thenReturn(List.of(normalProduct, lowStockProduct));
+        when(productRepository.findAllByOrderByIdAsc(any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(normalProduct, lowStockProduct)));
 
-        List<StockItemResponse> list = inventoryService.getStockOverview();
+        PagedResult<StockItemResponse> pagedResult = inventoryService.getStockOverview(1, 10);
 
-        assertNotNull(list);
+        assertNotNull(pagedResult);
+        assertEquals(2, pagedResult.getTotalRecords());
+        assertEquals(1, pagedResult.getPageNumber());
+        assertEquals(10, pagedResult.getPageSize());
+
+        List<StockItemResponse> list = pagedResult.getData();
         assertEquals(2, list.size());
+        assertEquals("DELL-1", list.get(0).getSku());
         assertFalse(list.get(0).isLowStock()); // 50 >= 10
         assertTrue(list.get(1).isLowStock());  // 3 < 5
     }
 
     @Test
-    @DisplayName("getTransactionHistory: Truy vấn lịch sử giao dịch kết hợp thông tin sản phẩm")
+    @DisplayName("getTransactionHistory: Truy vấn lịch sử giao dịch kết hợp thông tin sản phẩm và trả về PagedResult")
     void getTransactionHistory_ShouldReturnHistory() {
         StockTransactionResponse mockResp = new StockTransactionResponse(
                 10,
                 1,
+                "DELL-1",
                 "Laptop Dell XPS 15",
                 5,
                 BigDecimal.valueOf(15000000),
@@ -112,16 +138,18 @@ class InventoryServiceTest {
                 "Nhập theo phiếu 1"
         );
 
-        when(stockTransactionRepository.findTransactionHistory(any(Pageable.class))).thenReturn(List.of(mockResp));
+        when(stockTransactionRepository.findTransactionHistoryPage(any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(mockResp)));
 
-        List<StockTransactionResponse> result = inventoryService.getTransactionHistory(200);
+        PagedResult<StockTransactionResponse> pagedResult = inventoryService.getTransactionHistory(1, 200);
 
-        assertNotNull(result);
-        assertEquals(1, result.size());
-        assertEquals("IMPORT", result.get(0).getType());
-        assertEquals("IMPORT", result.get(0).getTransactionType());
-        assertEquals("Laptop Dell XPS 15", result.get(0).getProductName());
-        assertEquals(BigDecimal.valueOf(75000000), result.get(0).getTotalAmount());
+        assertNotNull(pagedResult);
+        assertEquals(1, pagedResult.getTotalRecords());
+        assertEquals(1, pagedResult.getData().size());
+        assertEquals("IMPORT", pagedResult.getData().get(0).getType());
+        assertEquals("IMPORT", pagedResult.getData().get(0).getTransactionType());
+        assertEquals("Laptop Dell XPS 15", pagedResult.getData().get(0).getProductName());
+        assertEquals(BigDecimal.valueOf(75000000), pagedResult.getData().get(0).getTotalAmount());
     }
 
     @Test
@@ -159,6 +187,9 @@ class InventoryServiceTest {
         verify(stockTransactionRepository).save(argThat(tx ->
                 tx.getProductId() == 1 &&
                 tx.getTransactionType().equals("IMPORT") &&
+                Integer.valueOf(101).equals(tx.getImportReceiptId()) &&
+                tx.getExportReceiptId() == null &&
+                Integer.valueOf(1).equals(tx.getLineNumber()) &&
                 tx.getQuantity() == 10 &&
                 tx.getUnitPrice().compareTo(BigDecimal.valueOf(20000000)) == 0
         ));
@@ -198,6 +229,9 @@ class InventoryServiceTest {
         verify(stockTransactionRepository).save(argThat(tx ->
                 tx.getProductId() == 1 &&
                 tx.getTransactionType().equals("EXPORT") &&
+                Integer.valueOf(202).equals(tx.getExportReceiptId()) &&
+                tx.getImportReceiptId() == null &&
+                Integer.valueOf(1).equals(tx.getLineNumber()) &&
                 tx.getQuantity() == 20
         ));
     }
@@ -237,7 +271,7 @@ class InventoryServiceTest {
     }
 
     @Test
-    @DisplayName("importStock: Có supplierId -> Phải publish ImportCompletedEvent lên RabbitMQ")
+    @DisplayName("importStock: Có supplierId -> Lưu sự kiện vào outbox")
     void importStock_WithSupplierId_ShouldPublishEvent() {
         ImportRequest request = ImportRequest.builder()
                 .code("PN-20261025-999")
@@ -261,16 +295,15 @@ class InventoryServiceTest {
 
         inventoryService.importStock(request);
 
-        // Phải gọi RabbitTemplate.convertAndSend đúng 1 lần với routing key đúng
-        verify(rabbitTemplate).convertAndSend(
-                eq(com.syncstock.inventory.config.RabbitMQConfig.EXCHANGE_NAME),
-                eq(com.syncstock.inventory.config.RabbitMQConfig.IMPORT_ROUTING_KEY),
-                any(com.syncstock.inventory.event.ImportCompletedEvent.class)
-        );
+        var event = org.mockito.ArgumentCaptor.forClass(com.syncstock.inventory.event.ImportCompletedEvent.class);
+        verify(outbox).append(event.capture());
+        assertEquals(999, event.getValue().getReceiptId());
+        assertEquals(1, event.getValue().getSupplierId());
+        assertEquals(new BigDecimal("50000000"), event.getValue().getTotalImportAmount());
     }
 
     @Test
-    @DisplayName("importStock: Không có supplierId (null) -> Không publish event")
+    @DisplayName("importStock: Không có supplierId (null) -> Từ chối trước khi ghi DB")
     void importStock_NoSupplierId_ShouldNotPublishEvent() {
         ImportRequest request = ImportRequest.builder()
                 .code("PN-20261025-888")
@@ -284,22 +317,13 @@ class InventoryServiceTest {
                 ))
                 .build();
 
-        when(importReceiptRepository.save(any(ImportReceipt.class))).thenAnswer(invocation -> {
-            ImportReceipt r = invocation.getArgument(0);
-            r.setId(888);
-            return r;
-        });
-        when(productRepository.findById(1)).thenReturn(java.util.Optional.of(normalProduct));
-
-        inventoryService.importStock(request);
-
-        // Không được gọi RabbitTemplate khi không có supplierId
-        verify(rabbitTemplate, never()).convertAndSend(
-                any(String.class), any(String.class), any(Object.class));
+        var error = assertThrows(ResponseStatusException.class, () -> inventoryService.importStock(request));
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        verifyNoInteractions(supplierClient, importReceiptRepository, productRepository, stockTransactionRepository, outbox);
     }
 
     @Test
-    @DisplayName("importStock: RabbitMQ lỗi (exception) -> Giao dịch nhập kho VẪNTHANH CÔNG, không rollback")
+    @DisplayName("importStock: Không truy cập broker trong transaction tạo phiếu")
     void importStock_RabbitMQFails_ShouldNotRollbackTransaction() {
         ImportRequest request = ImportRequest.builder()
                 .code("PN-20261025-777")
@@ -321,22 +345,32 @@ class InventoryServiceTest {
         });
         when(productRepository.findById(1)).thenReturn(java.util.Optional.of(normalProduct));
 
-        // Giả lập RabbitMQ ném exception khi publish
-        doThrow(new org.springframework.amqp.AmqpConnectException(new java.net.ConnectException("RabbitMQ unavailable")))
-                .when(rabbitTemplate).convertAndSend(
-                        any(String.class), any(String.class), any(Object.class));
-
-        // Giao dịch chính phải THÀNH CÔNG dù RabbitMQ lỗi (nhờ try-catch bọc)
+        // Request persists an event; broker access belongs to the independent worker.
         ReceiptResponse response = assertDoesNotThrow(() -> inventoryService.importStock(request));
 
         assertNotNull(response);
         assertEquals("Nhập kho thành công!", response.getMessage());
         assertEquals(777, response.getReceiptId());
+        verify(outbox).append(any(com.syncstock.inventory.event.ImportCompletedEvent.class));
         // Tồn kho phải được tăng: 50 + 7 = 57
         assertEquals(57, normalProduct.getStock());
 
         // Vẫn phải lưu product và transaction vào DB
         verify(productRepository).save(normalProduct);
         verify(stockTransactionRepository).save(any(StockTransaction.class));
+    }
+
+    @Test
+    void filteredHistoryPassesBoundsToRepositoryBeforePagination() {
+        var from = LocalDateTime.of(2020, 1, 1, 0, 0);
+        var to = from.plusMonths(1);
+        var pageable = org.springframework.data.domain.PageRequest.of(1, 100);
+        when(stockTransactionRepository.findFilteredHistory(from, to, "IMPORT", pageable))
+                .thenReturn(new PageImpl<>(List.of(), pageable, 205));
+        var result = inventoryService.getTransactionHistory(2, 100, from, to, "IMPORT");
+        assertEquals(205, result.getTotalRecords());
+        assertEquals(3, result.getTotalPages());
+        verify(stockTransactionRepository).findFilteredHistory(from, to, "IMPORT", pageable);
+        verify(stockTransactionRepository, never()).findTransactionHistoryPage(any());
     }
 }

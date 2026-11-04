@@ -12,6 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -43,6 +44,9 @@ class AuthServiceTest {
 
     @Mock
     private HttpServletResponse httpResponse;
+
+    @Mock
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @InjectMocks
     private AuthService authService;
@@ -198,15 +202,15 @@ class AuthServiceTest {
     }
 
     @Test
-    @DisplayName("Đăng nhập đúng mật khẩu → Reset biến đếm FailedLoginCount, sinh JWT và gắn cookie")
-    void login_CorrectPassword_ShouldReturnTokenAndSetCookie() {
+    @DisplayName("Đăng nhập đúng mật khẩu → Reset biến đếm FailedLoginCount, trả JWT trong JSON và xóa cookie cũ")
+    void login_CorrectPassword_ShouldReturnTokenAndClearLegacyCookie() {
         // Giả lập có 1 lần thất bại trước đó
         authService.incrementFailedLoginCount("admin");
         assertEquals(1, authService.getFailedLoginCount("admin"));
 
         when(userRepository.findByUsername("admin")).thenReturn(Optional.of(sampleUser));
         when(passwordEncoder.matches("correctpass", "encodedPassword")).thenReturn(true);
-        when(jwtUtils.generateToken(1, "admin", "Admin")).thenReturn("mock-jwt-token");
+        when(jwtUtils.generateToken(1, "admin", "Admin", 0L)).thenReturn("mock-jwt-token");
 
         LoginRequest request = LoginRequest.builder()
                 .username("admin")
@@ -218,7 +222,11 @@ class AuthServiceTest {
         assertEquals(HttpStatus.OK, response.getStatusCode());
         // Sau khi login thành công, failedLoginCount phải bị xóa (reset về 0)
         assertEquals(0, authService.getFailedLoginCount("admin"));
-        verify(httpResponse).addHeader(eq("Set-Cookie"), contains("access_token=mock-jwt-token"));
+        ArgumentCaptor<String> clearedCookie = ArgumentCaptor.forClass(String.class);
+        verify(httpResponse).addHeader(eq("Set-Cookie"), clearedCookie.capture());
+        assertTrue(clearedCookie.getValue().startsWith("access_token=;"));
+        assertTrue(clearedCookie.getValue().contains("Max-Age=0"));
+        assertFalse(clearedCookie.getValue().contains("mock-jwt-token"));
 
         assertTrue(response.getBody() instanceof LoginResponse);
         LoginResponse loginResponse = (LoginResponse) response.getBody();
@@ -226,5 +234,64 @@ class AuthServiceTest {
         assertEquals("admin", loginResponse.getUsername());
         assertEquals("Admin", loginResponse.getRole());
         assertEquals(0, loginResponse.getFailedLoginCountInSession());
+    }
+
+    @Test
+    @DisplayName("H-01: Caffeine Cache failedLoginStore giới hạn và dọn dẹp bộ đếm đăng nhập thất bại")
+    void failedLoginStore_CaffeineCache_ShouldTrackAndInvalidate() {
+        assertEquals(0, authService.getFailedLoginCount("attacker"));
+
+        int c1 = authService.incrementFailedLoginCount("attacker");
+        assertEquals(1, c1);
+        assertEquals(1, authService.getFailedLoginCount("attacker"));
+
+        int c2 = authService.incrementFailedLoginCount("attacker");
+        assertEquals(2, c2);
+        assertEquals(2, authService.getFailedLoginCount("attacker"));
+
+        authService.resetFailedLoginCount("attacker");
+        assertEquals(0, authService.getFailedLoginCount("attacker"));
+    }
+
+    @Test
+    @DisplayName("H-02: Đăng nhập thành công khi cookieSecure = true -> Cookie có cờ Secure")
+    void login_WhenCookieSecureTrue_ShouldIncludeSecureFlag() {
+        authService.setCookieSecure(true);
+
+        when(userRepository.findByUsername("admin")).thenReturn(Optional.of(sampleUser));
+        when(passwordEncoder.matches("correctpass", "encodedPassword")).thenReturn(true);
+        when(jwtUtils.generateToken(1, "admin", "Admin", 0L)).thenReturn("mock-jwt-token");
+
+        LoginRequest request = LoginRequest.builder()
+                .username("admin")
+                .password("correctpass")
+                .build();
+
+        ResponseEntity<?> response = authService.login(request, httpRequest, httpResponse);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+
+        ArgumentCaptor<String> cookieCaptor = ArgumentCaptor.forClass(String.class);
+        verify(httpResponse).addHeader(eq("Set-Cookie"), cookieCaptor.capture());
+        String cookieHeader = cookieCaptor.getValue();
+        assertTrue(cookieHeader.startsWith("access_token=;"));
+        assertTrue(cookieHeader.contains("Max-Age=0"));
+        assertFalse(cookieHeader.contains("mock-jwt-token"));
+        assertTrue(cookieHeader.contains("Secure"), "Cookie phải chứa cờ Secure khi bật cấu hình app.cookie.secure");
+    }
+
+    @Test
+    @DisplayName("H-02: Đăng xuất khi cookieSecure = true -> Cookie có cờ Secure")
+    void logout_WhenCookieSecureTrue_ShouldIncludeSecureFlag() {
+        authService.setCookieSecure(true);
+
+        authService.logout(httpRequest, httpResponse);
+
+        ArgumentCaptor<String> cookieCaptor = ArgumentCaptor.forClass(String.class);
+        verify(httpResponse).addHeader(eq("Set-Cookie"), cookieCaptor.capture());
+        String cookieHeader = cookieCaptor.getValue();
+        assertTrue(cookieHeader.contains("access_token="));
+        assertTrue(cookieHeader.contains("Max-Age=0"));
+        assertTrue(cookieHeader.contains("Secure"), "Cookie xóa phải chứa cờ Secure khi bật cấu hình app.cookie.secure");
     }
 }

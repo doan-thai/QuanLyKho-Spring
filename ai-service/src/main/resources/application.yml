@@ -13,6 +13,11 @@ inventory:
     url: ${INVENTORY_SERVICE_URL:http://localhost:5002}
 
 groq:
+  # Explicit opt-in: free-text questions may contain sensitive data.
+  # AI output is advisory only and never updates inventory. Prompts do not eliminate injection.
+  # Outbound: question <= 2000 chars; <= 30 relevant items (name <= 120, unit <= 40,
+  # stock, minStock, lowStock). Totals only for summary/aggregate queries; no IDs/images/category.
+  enabled: ${GROQ_ENABLED:false}
   api-key: ${GROQ_API_KEY:${Groq__ApiKey:}}
   model: ${GROQ_MODEL:${Groq__Model:llama-3.1-8b-instant}}
   base-url: ${GROQ_BASE_URL:${Groq__BaseUrl:https://api.groq.com/openai/v1}}

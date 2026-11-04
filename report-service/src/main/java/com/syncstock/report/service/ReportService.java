@@ -62,26 +62,26 @@ public class ReportService {
 
     public List<TransactionReportItemDto> getTransactions(String from, String to, String type, int limit) {
         int safeLimit = Math.clamp(limit, 1, 5000);
-        List<TransactionReportItemDto> rawHistory = inventoryReportClient.getHistory(safeLimit);
+        return getAllTransactions(from, to, type).stream().limit(safeLimit).toList();
+    }
 
-        LocalDateTime fromDate = parseFromDate(from);
-        LocalDateTime toDate = parseToDate(to);
-
-        return rawHistory.stream()
-                .filter(tx -> isWithinDateRange(tx.getDate(), fromDate, toDate))
-                .filter(tx -> matchesTransactionType(tx.getType(), type))
-                .toList();
+    private List<TransactionReportItemDto> getAllTransactions(String from, String to, String type) {
+        String normalized = type == null || type.isBlank() || "ALL".equalsIgnoreCase(type.trim())
+                ? null : type.trim().toUpperCase(java.util.Locale.ROOT);
+        if (normalized != null) {
+            if (isImportType(normalized)) normalized = "IMPORT";
+            else if (isExportType(normalized)) normalized = "EXPORT";
+        }
+        return inventoryReportClient.getFilteredHistory(parseFromDate(from), parseToDate(to), normalized);
     }
 
     public BusinessReportResponse getBusinessReport(String from, String to, int top) {
-        List<TransactionReportItemDto> allTransactions = inventoryReportClient.getHistory(5000);
+        return getBusinessReport(from, to, top, 1000);
+    }
 
-        LocalDateTime fromDate = parseFromDate(from);
-        LocalDateTime toDate = parseToDate(to);
-
-        List<TransactionReportItemDto> filtered = allTransactions.stream()
-                .filter(tx -> isWithinDateRange(tx.getDate(), fromDate, toDate))
-                .toList();
+    // Keep the legacy limit parameter for compatibility; totals always cover the full period.
+    public BusinessReportResponse getBusinessReport(String from, String to, int top, int limit) {
+        List<TransactionReportItemDto> filtered = getAllTransactions(from, to, null);
 
         BigDecimal totalRevenue = BigDecimal.ZERO;
         BigDecimal totalCost = BigDecimal.ZERO;
@@ -114,7 +114,7 @@ public class ReportService {
                 if (productId != null) {
                     ProductSaleAggregator agg = saleAggregators.computeIfAbsent(
                             productId,
-                            id -> new ProductSaleAggregator(id, tx.getProductName())
+                            id -> new ProductSaleAggregator(id, tx.getProductName(), tx.getSku())
                     );
                     agg.addSale(quantity, amount);
                 }
@@ -163,7 +163,7 @@ public class ReportService {
 
             if ("inventory".equals(reportType)) {
                 Sheet sheet = workbook.createSheet("Bao_cao_ton_kho");
-                String[] headers = {"Mã SP", "Tên sản phẩm", "Danh mục", "Đơn vị tính", "Tồn kho", "Mức tối thiểu", "Cảnh báo hết hàng"};
+                String[] headers = {"Mã SP", "Tên sản phẩm", "Danh mục", "Đơn vị tính", "Tồn kho", "Mức tối thiểu", "Cảnh báo hết hàng", "SKU"};
                 createHeaderRow(sheet, headers, headerStyle);
 
                 List<StockReportItemDto> stockList = inventoryReportClient.getStock();
@@ -177,15 +177,16 @@ public class ReportService {
                     createCell(row, 4, item.getStock(), dataStyle);
                     createCell(row, 5, item.getMinStock(), dataStyle);
                     createCell(row, 6, item.isLowStock() ? "Thiếu hàng" : "Đủ hàng", dataStyle);
+                    createCell(row, 7, item.getSku(), dataStyle);
                 }
                 autoSizeColumns(sheet, headers.length);
             } else {
                 boolean isInward = "inward".equals(reportType);
                 Sheet sheet = workbook.createSheet(isInward ? "Bao_cao_nhap_kho" : "Bao_cao_xuat_kho");
-                String[] headers = {"Mã GD", "Mã SP", "Tên sản phẩm", "Loại", "Số lượng", "Đơn giá", "Thành tiền", "Thời gian", "Ghi chú"};
+                String[] headers = {"Mã GD", "Mã SP", "Tên sản phẩm", "Loại", "Số lượng", "Đơn giá", "Thành tiền", "Thời gian", "Ghi chú", "SKU"};
                 createHeaderRow(sheet, headers, headerStyle);
 
-                List<TransactionReportItemDto> transactions = getTransactions(from, to, isInward ? "IMPORT" : "EXPORT", 5000);
+                List<TransactionReportItemDto> transactions = getAllTransactions(from, to, isInward ? "IMPORT" : "EXPORT");
                 int rowIdx = 1;
                 for (TransactionReportItemDto tx : transactions) {
                     Row row = sheet.createRow(rowIdx++);
@@ -198,6 +199,7 @@ public class ReportService {
                     createCell(row, 6, tx.getTotalAmount() != null ? tx.getTotalAmount().toPlainString() : "0", dataStyle);
                     createCell(row, 7, tx.getDate() != null ? tx.getDate().toString() : "", dataStyle);
                     createCell(row, 8, tx.getNote(), dataStyle);
+                    createCell(row, 9, tx.getSku(), dataStyle);
                 }
                 autoSizeColumns(sheet, headers.length);
             }
@@ -215,7 +217,7 @@ public class ReportService {
         StringBuilder sb = new StringBuilder();
 
         if ("inventory".equals(reportType)) {
-            sb.append("ProductId,ProductName,Category,Unit,Stock,MinStock,IsLowStock\n");
+            sb.append("ProductId,ProductName,Category,Unit,Stock,MinStock,IsLowStock,SKU\n");
             List<StockReportItemDto> stockList = inventoryReportClient.getStock();
             for (StockReportItemDto item : stockList) {
                 sb.append(csvEscape(item.getId())).append(",")
@@ -224,12 +226,12 @@ public class ReportService {
                         .append(csvEscape(item.getUnit())).append(",")
                         .append(csvEscape(item.getStock())).append(",")
                         .append(csvEscape(item.getMinStock())).append(",")
-                        .append(item.isLowStock() ? "Yes" : "No").append("\n");
+                        .append(item.isLowStock() ? "Yes" : "No").append(",").append(csvEscape(item.getSku())).append("\n");
             }
         } else {
             boolean isInward = "inward".equals(reportType);
-            sb.append("TransactionId,ProductId,ProductName,Type,Quantity,UnitPrice,TotalAmount,Date,Note\n");
-            List<TransactionReportItemDto> transactions = getTransactions(from, to, isInward ? "IMPORT" : "EXPORT", 5000);
+            sb.append("TransactionId,ProductId,ProductName,Type,Quantity,UnitPrice,TotalAmount,Date,Note,SKU\n");
+            List<TransactionReportItemDto> transactions = getAllTransactions(from, to, isInward ? "IMPORT" : "EXPORT");
             for (TransactionReportItemDto tx : transactions) {
                 sb.append(csvEscape(tx.getId())).append(",")
                         .append(csvEscape(tx.getProductId())).append(",")
@@ -239,7 +241,7 @@ public class ReportService {
                         .append(csvEscape(tx.getUnitPrice())).append(",")
                         .append(csvEscape(tx.getTotalAmount())).append(",")
                         .append(csvEscape(tx.getDate())).append(",")
-                        .append(csvEscape(tx.getNote())).append("\n");
+                        .append(csvEscape(tx.getNote())).append(",").append(csvEscape(tx.getSku())).append("\n");
             }
         }
 
@@ -377,7 +379,7 @@ public class ReportService {
         try {
             String trimmed = to.trim();
             if (trimmed.length() == 10) {
-                return LocalDate.parse(trimmed, DateTimeFormatter.ISO_LOCAL_DATE).atTime(23, 59, 59, 999999999);
+                return LocalDate.parse(trimmed, DateTimeFormatter.ISO_LOCAL_DATE).plusDays(1).atStartOfDay().minusNanos(1000);
             }
             return LocalDateTime.parse(trimmed, DateTimeFormatter.ISO_DATE_TIME);
         } catch (Exception ex) {
@@ -389,10 +391,12 @@ public class ReportService {
     private static class ProductSaleAggregator {
         private final Integer productId;
         private final String productName;
+        private final String sku;
         private long quantitySold = 0;
         private BigDecimal totalRevenue = BigDecimal.ZERO;
 
-        public ProductSaleAggregator(Integer productId, String productName) {
+        public ProductSaleAggregator(Integer productId, String productName, String sku) {
+            this.sku = sku;
             this.productId = productId;
             this.productName = productName != null ? productName : ("Sản phẩm #" + productId);
         }
@@ -408,6 +412,7 @@ public class ReportService {
             return TopSellingProductDto.builder()
                     .productId(productId)
                     .productName(productName)
+                    .sku(sku)
                     .quantitySold(quantitySold)
                     .totalRevenue(totalRevenue)
                     .build();

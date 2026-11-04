@@ -4,7 +4,6 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,8 +37,8 @@ public class JwtUtils {
         if (secretBytes.length < SecurityConstants.MIN_SECRET_LENGTH) {
             throw new IllegalStateException(
                     "[SECURITY] JWT secret is too short (" + secretBytes.length + " bytes). " +
-                    "Minimum required: " + SecurityConstants.MIN_SECRET_LENGTH + " bytes. " +
-                    "Please set a stronger JWT_SECRET.");
+                            "Minimum required: " + SecurityConstants.MIN_SECRET_LENGTH + " bytes. " +
+                            "Please set a stronger JWT_SECRET.");
         }
         this.secret = secret;
         this.issuer = issuer;
@@ -52,10 +51,15 @@ public class JwtUtils {
     }
 
     public String generateToken(Integer userId, String username, String role) {
+        return generateToken(userId, username, role, 0L);
+    }
+
+    public String generateToken(Integer userId, String username, String role, long tokenVersion) {
         Date now = new Date();
         Date expiryDate = new Date(now.getTime() + expirationMs);
 
         return Jwts.builder()
+                .id(java.util.UUID.randomUUID().toString())
                 .subject(username)
                 .issuer(issuer)
                 .audience().add(audience).and()
@@ -65,14 +69,35 @@ public class JwtUtils {
                 .claim(SecurityConstants.CLAIM_USERNAME, username)
                 .claim(SecurityConstants.CLAIM_UNIQUE_NAME, username)
                 .claim(SecurityConstants.CLAIM_ROLE, role)
+                .claim("tokenVersion", tokenVersion)
                 .signWith(getSigningKey())
                 .compact();
     }
 
+    /** Separate audience prevents a user access token from acting as service credentials. */
+    public String generateSessionCheckProof() {
+        Date now = new Date();
+        return Jwts.builder().issuer(issuer).audience().add("syncstock-session-check").and()
+                .issuedAt(now).expiration(new Date(now.getTime() + 10_000))
+                .claim("purpose", "session-check").signWith(getSigningKey()).compact();
+    }
+
+    public void verifySessionCheckProof(String proof) {
+        Jwts.parser().verifyWith(getSigningKey()).requireIssuer(issuer)
+                .requireAudience("syncstock-session-check").require("purpose", "session-check")
+                .build().parseSignedClaims(proof);
+    }
+
     public Claims getClaims(String token) {
-        return Jwts.parser()
-                .verifyWith(getSigningKey())
-                .build()
+        var parserBuilder = Jwts.parser()
+                .verifyWith(getSigningKey());
+        if (issuer != null && !issuer.isBlank()) {
+            parserBuilder.requireIssuer(issuer);
+        }
+        if (audience != null && !audience.isBlank()) {
+            parserBuilder.requireAudience(audience);
+        }
+        return parserBuilder.build()
                 .parseSignedClaims(token)
                 .getPayload();
     }
@@ -82,16 +107,10 @@ public class JwtUtils {
             return false;
         }
         try {
-            Claims claims = getClaims(token);
-            // Verify expiration
-            Date expiration = claims.getExpiration();
-            if (expiration != null && expiration.before(new Date())) {
-                log.warn("JWT token has expired");
-                return false;
-            }
+            getClaims(token);
             return true;
         } catch (JwtException | IllegalArgumentException ex) {
-            log.warn("Invalid JWT token: {}", ex.getMessage());
+            log.warn("Invalid JWT token");
             return false;
         }
     }
@@ -130,32 +149,20 @@ public class JwtUtils {
             return null;
         }
 
-        // 1. Kiểm tra Header Authorization: Bearer <token>
+        // Authentication accepts only explicitly supplied Bearer credentials.
         String authHeader = request.getHeader(SecurityConstants.HEADER_AUTHORIZATION);
-        if (authHeader != null && authHeader.regionMatches(true, 0, SecurityConstants.TOKEN_PREFIX, 0, SecurityConstants.TOKEN_PREFIX.length())) {
+        if (authHeader != null && authHeader.regionMatches(true, 0, SecurityConstants.TOKEN_PREFIX, 0,
+                SecurityConstants.TOKEN_PREFIX.length())) {
             String token = authHeader.substring(SecurityConstants.TOKEN_PREFIX.length()).trim();
             if (!token.isEmpty()) {
                 return token;
             }
         }
 
-        // 2. Kiểm tra Cookie access_token
-        Cookie[] cookies = request.getCookies();
-        if (cookies != null) {
-            for (Cookie cookie : cookies) {
-                if (SecurityConstants.COOKIE_NAME.equals(cookie.getName()) && cookie.getValue() != null) {
-                    String token = cookie.getValue().trim();
-                    if (!token.isEmpty()) {
-                        return token;
-                    }
-                }
-            }
-        }
-
         return null;
     }
 
-    public String getSecret() {
+    String getSecret() {
         return secret;
     }
 

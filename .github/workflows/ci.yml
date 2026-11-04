@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "**" ]
+  workflow_dispatch:
+
+jobs:
+  backend:
+    name: Backend CI (Maven)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'maven'
+
+      - name: Grant execute permission for mvnw
+        run: chmod +x mvnw
+
+      - name: Check pinned runtime images and Docker availability
+        run: |
+          node --test .github/workflows/check-infra.test.cjs
+          node .github/workflows/check-infra.cjs versions
+          docker version --format '{{.Server.Version}}'
+          docker pull mysql:8.0.33
+          docker pull rabbitmq:3.13.7-management
+
+      - name: Build and verify with Maven
+        run: ./mvnw clean verify -B
+
+      - name: Require executed MySQL migrations and container tests
+        if: always()
+        run: node .github/workflows/check-infra.cjs reports
+
+      - name: Upload migration schema references and test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-checks
+          path: |
+            *-service/target/migration-schema.tsv
+            *-service/target/surefire-reports/TEST-*.xml
+
+  frontend:
+    name: Frontend CI (React/Vite)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+

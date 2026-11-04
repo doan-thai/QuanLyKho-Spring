@@ -17,6 +17,9 @@ import java.math.BigDecimal;
 public class ProductUpsertRequest {
     private Integer id;
 
+    @NotBlank(message = "SKU là bắt buộc")
+    private String sku;
+
     @NotBlank(message = "Tên sản phẩm không được để trống")
     @Size(max = 255, message = "Tên sản phẩm không được vượt quá 255 ký tự")
     private String name;

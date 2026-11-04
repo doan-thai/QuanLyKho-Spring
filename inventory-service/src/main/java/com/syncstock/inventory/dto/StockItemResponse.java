@@ -12,6 +12,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class StockItemResponse {
     private Integer id;
+    private String sku;
     private String name;
     private String category;
     private String unit;

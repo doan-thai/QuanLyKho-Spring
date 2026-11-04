@@ -4,6 +4,7 @@ import { ChevronDown, Loader2, Plus, Search, Shield, Trash2, Users } from "lucid
 import { toast } from "sonner";
 import { authService } from "../../services/authService";
 import Modal from "../../components/ui/Modal";
+import { passwordError } from "../../lib/passwordPolicy";
 
 const defaultForm = {
     username: "",
@@ -62,6 +63,7 @@ export default function UserManagement() {
         },
         onError: (error) => {
             const message =
+                error?.response?.data?.message ||
                 error?.response?.data?.title ||
                 error?.response?.data ||
                 "Không thể tạo tài khoản";
@@ -78,6 +80,7 @@ export default function UserManagement() {
         },
         onError: (error) => {
             const message =
+                error?.response?.data?.message ||
                 error?.response?.data?.title ||
                 error?.response?.data ||
                 "Không thể cập nhật trạng thái";
@@ -94,6 +97,7 @@ export default function UserManagement() {
         },
         onError: (error) => {
             const message =
+                error?.response?.data?.message ||
                 error?.response?.data?.title ||
                 error?.response?.data ||
                 "Không thể đổi vai trò";
@@ -110,6 +114,7 @@ export default function UserManagement() {
         },
         onError: (error) => {
             const message =
+                error?.response?.data?.message ||
                 error?.response?.data?.title ||
                 error?.response?.data ||
                 "Không thể xóa tài khoản";
@@ -143,15 +148,16 @@ export default function UserManagement() {
         event.preventDefault();
 
         const username = form.username.trim();
-        const password = form.password.trim();
+        const password = form.password;
 
         if (!username) {
             toast.warning("Vui lòng nhập tên đăng nhập");
             return;
         }
 
-        if (password.length < 6) {
-            toast.warning("Mật khẩu cần ít nhất 6 ký tự");
+        const validationError = passwordError(password);
+        if (validationError) {
+            toast.warning(validationError);
             return;
         }
 

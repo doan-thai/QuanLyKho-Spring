@@ -3,13 +3,15 @@ import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
 import { MessageSquare, Send, X, Bot, Loader2 } from "lucide-react"; // Import thêm icon
 import useAuthStore from "../../lib/authStore";
 import { aiService } from "../../services/aiService"; // Import AI service
+import { logoutSession } from "../../services/sessionService";
+import { toast } from "sonner";
 
 export default function DashboardLayout() {
     const location = useLocation();
     const navigate = useNavigate();
     const [isProfileOpen, setIsProfileOpen] = useState(false);
     const profileRef = useRef(null);
-    const { logout, role } = useAuthStore((state) => state);
+    const { role } = useAuthStore((state) => state);
 
     // --- LOGIC AI CHATBOT MỚI ---
     const [isChatOpen, setIsChatOpen] = useState(false);
@@ -59,9 +61,11 @@ export default function DashboardLayout() {
     };
     // ----------------------------
 
-    const handleLogout = () => {
+    const handleLogout = async () => {
         setIsProfileOpen(false);
-        logout();
+        if (!await logoutSession()) {
+            toast.warning("Đã đăng xuất trên trình duyệt, nhưng chưa xác nhận thu hồi phiên trên máy chủ.");
+        }
         navigate("/login");
     };
 

@@ -1,5 +1,6 @@
 package com.syncstock.supplier.entity;
 
+import com.syncstock.common.time.BusinessTime;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -83,7 +84,7 @@ public class SupplierInfo {
     @PrePersist
     public void prePersist() {
         if (this.createdAt == null) {
-            this.createdAt = LocalDateTime.now();
+            this.createdAt = BusinessTime.now();
         }
         if (this.isActive == null) {
             this.isActive = true;

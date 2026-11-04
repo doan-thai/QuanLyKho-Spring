@@ -13,6 +13,7 @@ import java.math.BigDecimal;
 @AllArgsConstructor
 public class TopSellingProductDto {
     private Integer productId;
+    private String sku;
     private String productName;
     private Long quantitySold;
     private BigDecimal totalRevenue;

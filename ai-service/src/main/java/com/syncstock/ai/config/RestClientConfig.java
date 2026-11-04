@@ -1,7 +1,5 @@
 package com.syncstock.ai.config;
 
-import com.syncstock.common.security.SecurityConstants;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
@@ -22,8 +20,8 @@ public class RestClientConfig {
     @ConditionalOnMissingBean
     public RestClient.Builder restClientBuilder() {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(Duration.ofSeconds(15));
-        requestFactory.setReadTimeout(Duration.ofSeconds(30));
+        requestFactory.setConnectTimeout(Duration.ofSeconds(10));
+        requestFactory.setReadTimeout(Duration.ofSeconds(15));
 
         return RestClient.builder()
                 .requestFactory(requestFactory)
@@ -49,14 +47,6 @@ public class RestClientConfig {
                 return trimmed.regionMatches(true, 0, "Bearer ", 0, 7) ? trimmed : "Bearer " + trimmed;
             }
 
-            Cookie[] cookies = currentRequest.getCookies();
-            if (cookies != null) {
-                for (Cookie cookie : cookies) {
-                    if (SecurityConstants.COOKIE_NAME.equals(cookie.getName()) && cookie.getValue() != null && !cookie.getValue().isBlank()) {
-                        return "Bearer " + cookie.getValue().trim();
-                    }
-                }
-            }
         }
         return null;
     }

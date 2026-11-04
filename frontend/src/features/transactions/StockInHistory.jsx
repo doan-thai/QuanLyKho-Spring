@@ -1,3 +1,4 @@
+import { formatWarehouseDate } from '../../lib/warehouseTime';
 import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Search, Loader2, ArrowDownLeft, ArrowUpRight } from "lucide-react";
@@ -26,15 +27,11 @@ export default function StockInHistory() {
     // 1. Thêm state để lưu trữ dòng (giao dịch) đang được click chọn
     const [selectedTransaction, setSelectedTransaction] = useState(null);
 
-    const { data: history = [], isLoading } = useQuery({
+    const { data: history = [], isLoading, isError } = useQuery({
         queryKey: ["stock-history"],
         queryFn: async () => {
-            try {
-                const res = await stockService.getHistory();
-                return Array.isArray(res?.data) ? res.data : [];
-            } catch {
-                return [];
-            }
+            const res = await stockService.getHistory();
+            return Array.isArray(res?.data) ? res.data : (res?.data?.data || []);
         },
     });
 
@@ -44,6 +41,7 @@ export default function StockInHistory() {
         const matchTab = activeLogType === "ALL" || itemType === activeLogType;
         const searchLower = searchTerm.toLowerCase();
         const matchSearch =
+            String(item.sku || "").toLowerCase().includes(searchLower) ||
             String(item.id || "")
                 .toLowerCase()
                 .includes(searchLower) ||
@@ -99,7 +97,7 @@ export default function StockInHistory() {
                     <input
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
-                        placeholder="Tìm theo mã giao dịch hoặc tên sản phẩm..."
+                        placeholder="Tìm theo mã giao dịch, SKU hoặc tên sản phẩm..."
                         className="w-full pl-14 pr-6 h-16 bg-slate-50 border-2 border-transparent focus:border-blue-500/20 focus:bg-white rounded-2xl text-lg font-bold text-slate-900 outline-none transition-all placeholder:text-slate-400"
                     />
                 </div>
@@ -133,6 +131,24 @@ export default function StockInHistory() {
                                         />
                                     </td>
                                 </tr>
+                            ) : isError ? (
+                                <tr>
+                                    <td
+                                        colSpan="6"
+                                        className="py-20 text-center text-red-500 font-bold"
+                                    >
+                                        Không thể tải lịch sử giao dịch. Vui lòng thử lại sau!
+                                    </td>
+                                </tr>
+                            ) : filteredLogs.length === 0 ? (
+                                <tr>
+                                    <td
+                                        colSpan="6"
+                                        className="py-20 text-center text-slate-400 font-medium"
+                                    >
+                                        Không có giao dịch nào
+                                    </td>
+                                </tr>
                             ) : (
                                 filteredLogs.map((item, index) => {
                                     const isIn = isImportTransaction(item);
@@ -147,7 +163,7 @@ export default function StockInHistory() {
                                                 #{item.id}
                                             </td>
                                             <td className="px-6 py-5 text-lg font-black text-slate-900 uppercase tracking-tighter">
-                                                {item.productName || "-"}
+                                                {item.sku} — {item.productName || "-"}
                                             </td>
                                             <td className="px-6 py-5 text-center">
                                                 <span
@@ -160,9 +176,7 @@ export default function StockInHistory() {
                                                 {item.quantity || 0}
                                             </td>
                                             <td className="px-6 py-5 text-sm font-bold text-slate-500">
-                                                {new Date(
-                                                    item.date || item.transactionDate || Date.now(),
-                                                ).toLocaleString("vi-VN")}
+                                                {formatWarehouseDate(item.date || item.transactionDate, true)}
                                             </td>
                                             <td className="px-6 py-5 text-right text-sm font-medium text-slate-400 italic">
                                                 {item.note || "-"}
@@ -194,7 +208,7 @@ export default function StockInHistory() {
                                     #{selectedTransaction.id}
                                 </h3>
                                 <p className="text-slate-500 mt-2 text-sm">
-                                    {new Date(selectedTransaction.date || Date.now()).toLocaleString("vi-VN")}
+                                    {formatWarehouseDate(selectedTransaction.date || selectedTransaction.transactionDate, true)}
                                 </p>
                             </div>
                             
@@ -213,12 +227,12 @@ export default function StockInHistory() {
                                 <PrintActionButton 
                                     ticketData={{
                                         code: selectedTransaction.id,
-                                        date: new Date(selectedTransaction.date || Date.now()).toLocaleDateString("vi-VN"),
+                                        date: formatWarehouseDate(selectedTransaction.date || selectedTransaction.transactionDate),
                                         partnerName: selectedTransaction.partnerName || "Không có",
                                         reason: selectedTransaction.note || "Hệ thống ghi nhận",
                                         // Vì bảng lịch sử hiện theo từng dòng SP, ta gói nó vào array items để in
                                         items: [{
-                                            sku: selectedTransaction.productId, 
+                                            sku: selectedTransaction.sku,
                                             name: selectedTransaction.productName,
                                             quantity: selectedTransaction.quantity
                                         }]

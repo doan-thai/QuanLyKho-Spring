@@ -31,7 +31,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+        "jwt.secret=TestSecretKeyForReportServiceMustBeAtLeast32BytesLong"
+})
 @AutoConfigureMockMvc
 class ReportControllerTest {
 
@@ -44,12 +46,16 @@ class ReportControllerTest {
     @MockBean
     private ReportService reportService;
 
+    @MockBean
+    private com.syncstock.common.security.SessionTokenValidator sessions;
+
     private String adminToken;
     private String keToanToken;
     private String thuKhoToken;
 
     @BeforeEach
     void setUp() {
+        when(sessions.isActive(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         adminToken = "Bearer " + jwtUtils.generateToken(1, "admin", SecurityConstants.ROLE_ADMIN);
         keToanToken = "Bearer " + jwtUtils.generateToken(2, "ketoan", SecurityConstants.ROLE_KETOAN);
         thuKhoToken = "Bearer " + jwtUtils.generateToken(3, "thukho", SecurityConstants.ROLE_THUKHO);
@@ -112,7 +118,7 @@ class ReportControllerTest {
     }
 
     @Test
-    @DisplayName("GET /api/report/business - Quyền Admin thành công tính doanh thu, chi phí, lợi nhuận gộp")
+    @DisplayName("GET /api/report/business - Giá trị xuất, nhập và chênh lệch giữ tên JSON hiện tại")
     void getBusinessReport_Admin_Returns200() throws Exception {
         BusinessReportResponse mockResponse = BusinessReportResponse.builder()
                 .from("2026-04-01")
@@ -141,6 +147,8 @@ class ReportControllerTest {
                 .andExpect(jsonPath("$.totalRevenue").value(20000000.00))
                 .andExpect(jsonPath("$.totalCost").value(12000000.00))
                 .andExpect(jsonPath("$.grossProfit").value(8000000.00))
+                .andExpect(jsonPath("$.totalImportCount").value(5))
+                .andExpect(jsonPath("$.totalExportCount").value(10))
                 .andExpect(jsonPath("$.topSellingProducts.length()").value(1));
     }
 

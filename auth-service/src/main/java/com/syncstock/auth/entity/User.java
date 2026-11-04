@@ -41,6 +41,12 @@ public class User {
     @Builder.Default
     private Boolean isActive = true;
 
+    /** Optimistic version increments atomically with role/status updates. */
+    @Version
+    @Column(name = "token_version", nullable = false)
+    @Builder.Default
+    private Long tokenVersion = 0L;
+
     public Boolean getIsActive() {
         return isActive;
     }

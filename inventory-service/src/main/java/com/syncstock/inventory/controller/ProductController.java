@@ -36,10 +36,12 @@ public class ProductController {
     public ResponseEntity<PagedResult<Product>> getProducts(
             @RequestParam(required = false) String searchName,
             @RequestParam(required = false) String category,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String sku,
             @RequestParam(defaultValue = "1") int pageNumber,
             @RequestParam(defaultValue = "10") int pageSize
     ) {
-        PagedResult<Product> result = productService.getProducts(searchName, category, pageNumber, pageSize);
+        PagedResult<Product> result = productService.getProducts(searchName, category, pageNumber, pageSize, search, sku);
         return ResponseEntity.ok(result);
     }
 
