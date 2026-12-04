@@ -1,133 +1,182 @@
-import React from 'react';
-import { User, Shield, Building2, UserCircle2 } from 'lucide-react';
-import useAuthStore from '../../lib/authStore';
+import React from "react";
+import { User, Shield, Building2, CheckCircle2, Info } from "lucide-react";
+import PageWrapper from "../../components/layout/PageWrapper";
+import useAuthStore from "../../lib/authStore";
 
-const roleDisplayMap = {
-  Admin: 'Quản trị viên',
-  ThuKho: 'Thủ kho',
-  KeToan: 'Kế toán',
-};
-
-const roleBadgeColorMap = {
-  Admin: 'bg-violet-50 text-violet-700',
-  ThuKho: 'bg-blue-50 text-blue-700',
-  KeToan: 'bg-orange-50 text-orange-700',
+const ROLE_CONFIG = {
+  Admin: {
+    title: "Quản trị viên",
+    badgeClass: "bg-violet-50 text-violet-700 border-violet-200",
+    avatarBg: "bg-violet-600",
+    permissions: [
+      "Quản lý người dùng & phân quyền tài khoản",
+      "Quản lý danh mục sản phẩm, nhập kho & xuất kho",
+      "Quản lý nhà cung cấp & phân tích điểm uy tín",
+      "Xem báo cáo tài chính & xuất Excel/CSV",
+      "Sử dụng trợ lý SyncStock AI",
+    ],
+  },
+  ThuKho: {
+    title: "Thủ kho",
+    badgeClass: "bg-blue-50 text-blue-700 border-blue-200",
+    avatarBg: "bg-blue-600",
+    permissions: [
+      "Xem & cập nhật danh mục sản phẩm, tải ảnh sản phẩm",
+      "Tạo phiếu nhập kho & phiếu xuất kho",
+      "Quản lý thông tin nhà cung cấp",
+      "Tra cứu nhật ký giao dịch kho & dùng trợ lý AI",
+    ],
+  },
+  KeToan: {
+    title: "Kế toán",
+    badgeClass: "bg-amber-50 text-amber-700 border-amber-200",
+    avatarBg: "bg-amber-600",
+    permissions: [
+      "Xem báo cáo doanh thu, chi phí & lợi nhuận",
+      "Xuất báo cáo tồn kho, nhập/xuất ra Excel (.xlsx) & CSV",
+      "Tra cứu sản phẩm, tồn kho, lịch sử & phân tích nhà cung cấp",
+      "Sử dụng trợ lý SyncStock AI",
+    ],
+  },
 };
 
 export default function Profile() {
-  // Lấy thông tin động từ Zustand Store
   const { role, username } = useAuthStore();
-
-  const roleDisplay = roleDisplayMap[role] || role || 'Người dùng';
-  const badgeColor = roleBadgeColorMap[role] || 'bg-emerald-50 text-emerald-700';
-  const displayName = username || 'Không xác định';
+  const displayName = username || "Không xác định";
+  const initial = displayName.charAt(0).toUpperCase();
+  const roleInfo = ROLE_CONFIG[role] || {
+    title: role || "Người dùng",
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
+    avatarBg: "bg-slate-700",
+    permissions: ["Truy cập hệ thống theo quyền được cấp"],
+  };
 
   return (
-    <div className="max-w-7xl mx-auto not-italic">
-      {/* Header */}
-      <div className="mb-10">
-        <h2 className="text-3xl md:text-4xl font-black tracking-tight text-slate-900 mb-3 uppercase">
-          Thông tin tài khoản
-        </h2>
-        <p className="text-sm md:text-base text-slate-500 font-medium">
-          Thông tin định danh và quyền hạn của bạn trên hệ thống SyncStock.
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* CỘT TRÁI: Định danh hệ thống */}
-        <div className="lg:col-span-1 flex flex-col gap-6">
-          <div className="bg-white p-8 rounded-3xl border border-slate-200 shadow-sm flex flex-col items-center text-center">
-            <div className="mb-6">
-              <div className="w-32 h-32 bg-blue-50 rounded-full flex items-center justify-center border-4 border-white shadow-lg overflow-hidden">
-                <UserCircle2 size={72} className="text-blue-300" />
-              </div>
-            </div>
-            
-            <h3 className="text-lg md:text-xl font-black text-slate-900 mb-1 uppercase">
-              {displayName}
-            </h3>
-            <p className="text-xs text-slate-400 font-bold uppercase tracking-widest mb-4">
-              Tài khoản hệ thống
-            </p>
-            
-            <div className={`inline-flex items-center gap-2 px-4 py-2 rounded-full ${badgeColor}`}>
-              <Shield size={16} />
-              <span className="text-xs md:text-sm font-black uppercase tracking-widest">{roleDisplay}</span>
-            </div>
-          </div>
+    <PageWrapper>
+      <div className="max-w-5xl mx-auto space-y-6">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
+            Hồ sơ tài khoản
+          </h2>
+          <p className="text-sm text-slate-500 mt-1">
+            Thông tin định danh và phạm vi quyền hạn của bạn trên SyncStock.
+          </p>
         </div>
 
-        {/* CỘT PHẢI: Chi tiết thông tin (Read-only) */}
-        <div className="lg:col-span-2 flex flex-col gap-6">
-          <div className="bg-white p-8 rounded-3xl border border-slate-200 shadow-sm">
-            <h3 className="text-base md:text-lg font-black uppercase tracking-widest text-slate-500 mb-8 border-b border-slate-100 pb-4">
-              Hồ sơ hệ thống
-            </h3>
-            
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                
-                {/* Tên đăng nhập - Read-only */}
-                <div className="space-y-2">
-                  <label className="text-xs md:text-sm font-black uppercase text-slate-400 ml-1">Tên đăng nhập</label>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Identity Card */}
+          <div className="lg:col-span-4 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col items-center text-center">
+            <div
+              className={`w-24 h-24 rounded-full ${roleInfo.avatarBg} text-white text-3xl font-bold flex items-center justify-center shadow-md mb-4`}
+            >
+              {initial}
+            </div>
+            <h3 className="text-lg font-bold text-slate-900">{displayName}</h3>
+            <p className="text-xs text-slate-500 mt-0.5 mb-4">
+              Tài khoản nội bộ SyncStock
+            </p>
+            <span
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border ${roleInfo.badgeClass}`}
+            >
+              <Shield size={14} />
+              {roleInfo.title}
+            </span>
+          </div>
+
+          {/* Account Details & Permissions */}
+          <div className="lg:col-span-8 space-y-6">
+            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+              <h3 className="text-sm font-semibold text-slate-900 pb-3 mb-5 border-b border-slate-100">
+                Thông tin định danh
+              </h3>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1.5">
+                    Tên đăng nhập
+                  </label>
                   <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                      <User className="text-slate-300" size={18} />
-                    </div>
-                    <input 
-                      type="text" 
+                    <User
+                      size={16}
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                    />
+                    <input
+                      type="text"
                       value={displayName}
                       readOnly
-                      className="w-full bg-slate-100 border border-slate-200 rounded-xl pl-12 py-3 text-slate-500 font-bold outline-none cursor-not-allowed text-sm md:text-base"
+                      className="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-3 text-sm font-medium text-slate-700 outline-none cursor-default"
                     />
                   </div>
                 </div>
 
-                {/* Chi nhánh - Read-only */}
-                <div className="space-y-2">
-                  <label className="text-xs md:text-sm font-black uppercase text-slate-400 ml-1">Chi nhánh trực thuộc</label>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1.5">
+                    Vai trò hệ thống
+                  </label>
                   <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                      <Building2 className="text-slate-300" size={18} />
-                    </div>
-                    <input 
-                      type="text" 
-                      value="Chi nhánh Quận 1 (Kho chính)"
+                    <Shield
+                      size={16}
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                    />
+                    <input
+                      type="text"
+                      value={roleInfo.title}
                       readOnly
-                      className="w-full bg-slate-100 border border-slate-200 rounded-xl pl-12 py-3 text-slate-500 font-bold outline-none cursor-not-allowed text-sm md:text-base"
+                      className="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-3 text-sm font-medium text-slate-700 outline-none cursor-default"
                     />
                   </div>
                 </div>
 
-                {/* Vai trò - Read-only */}
-                <div className="space-y-2 md:col-span-2">
-                  <label className="text-xs md:text-sm font-black uppercase text-slate-400 ml-1">Vai trò hệ thống</label>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-500 mb-1.5">
+                    Đơn vị trực thuộc
+                  </label>
                   <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                      <Shield className="text-slate-300" size={18} />
-                    </div>
-                    <input 
-                      type="text" 
-                      value={roleDisplay}
+                    <Building2
+                      size={16}
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                    />
+                    <input
+                      type="text"
+                      value="Hệ thống Kho trung tâm SyncStock"
                       readOnly
-                      className="w-full bg-slate-100 border border-slate-200 rounded-xl pl-12 py-3 text-slate-500 font-bold outline-none cursor-not-allowed text-sm md:text-base"
+                      className="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-3 text-sm font-medium text-slate-700 outline-none cursor-default"
                     />
                   </div>
                 </div>
-
               </div>
 
-              {/* Ghi chú bảo mật */}
-              <div className="mt-8 p-4 bg-amber-50 rounded-2xl border border-amber-100">
-                <p className="text-xs md:text-sm text-amber-700 font-medium leading-relaxed">
-                  <strong>Lưu ý:</strong> Thông tin tài khoản và chi nhánh được thiết lập bởi hệ thống quản trị trung tâm. Để thay đổi các thông tin này, vui lòng liên hệ bộ phận Kỹ thuật.
+              <div className="mt-5 p-3.5 rounded-xl bg-blue-50/70 border border-blue-100 flex items-start gap-2.5">
+                <Info size={16} className="text-blue-600 shrink-0 mt-0.5" />
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Thông tin tài khoản và phân quyền được quản trị viên thiết lập
+                  tập trung. Liên hệ Admin nếu bạn cần điều chỉnh vai trò.
                 </p>
               </div>
             </div>
+
+            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+              <h3 className="text-sm font-semibold text-slate-900 pb-3 mb-4 border-b border-slate-100">
+                Quyền hạn hiện tại
+              </h3>
+              <ul className="space-y-2.5">
+                {roleInfo.permissions.map((perm) => (
+                  <li
+                    key={perm}
+                    className="flex items-start gap-2.5 text-sm text-slate-700"
+                  >
+                    <CheckCircle2
+                      size={16}
+                      className="text-emerald-500 shrink-0 mt-0.5"
+                    />
+                    <span>{perm}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </PageWrapper>
   );
 }
