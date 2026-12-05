@@ -1,6 +1,16 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import {
+  PlusCircle,
+  Trash2,
+  Send,
+  Loader2,
+  CheckCircle2,
+  ClipboardList,
+  PackageCheck,
+} from "lucide-react";
+import PageWrapper from "../../components/layout/PageWrapper";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import Modal from "../../components/ui/Modal";
@@ -8,502 +18,549 @@ import AddStockOutItemForm from "./AddStockOutItemForm";
 import { stockService } from "../../services/stockService";
 import { productService } from "../../services/productService";
 import PrintTicketModal from "./PrintTicketModal";
+import { extractApiErrorMessage } from "../../lib/errorUtils";
+
+const DRAFT_KEY = "stock-out-draft-v1";
 
 const generateTicketCode = (prefix) => {
-    const now = new Date();
-    const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
-    const timePart = `${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}`;
-    const randomPart = Math.floor(100 + Math.random() * 900);
-    return `${prefix}-${datePart}${timePart}-${randomPart}`;
+  const now = new Date();
+  const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(
+    2,
+    "0"
+  )}${String(now.getDate()).padStart(2, "0")}`;
+  const timePart = `${String(now.getHours()).padStart(2, "0")}${String(
+    now.getMinutes()
+  ).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}`;
+  const randomPart = Math.floor(100 + Math.random() * 900);
+  return `${prefix}-${datePart}${timePart}-${randomPart}`;
 };
 
 const getTodayDateString = () => {
-    const now = new Date();
-    const localNow = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
-    return localNow.toISOString().split("T")[0];
+  const now = new Date();
+  const localNow = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+  return localNow.toISOString().split("T")[0];
+};
+
+const readInitialDraft = () => {
+  const rawDraft = localStorage.getItem(DRAFT_KEY);
+  if (!rawDraft) return null;
+  try {
+    return JSON.parse(rawDraft);
+  } catch {
+    localStorage.removeItem(DRAFT_KEY);
+    return null;
+  }
 };
 
 export default function StockOut() {
-    const queryClient = useQueryClient();
-    const DRAFT_KEY = "stock-out-draft-v1";
+  const queryClient = useQueryClient();
+  const [initialDraft] = useState(() => readInitialDraft());
 
-    const [items, setItems] = useState([]);
-    const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-    const [customer, setCustomer] = useState("");
-    const [exportDate, setExportDate] = useState(() => getTodayDateString());
-    const [note, setNote] = useState("");
-    const [ticketCode, setTicketCode] = useState(() => generateTicketCode("PX"));
-    const [printData, setPrintData] = useState(null);
+  const [items, setItems] = useState(() =>
+    Array.isArray(initialDraft?.items) ? initialDraft.items : []
+  );
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+  const [customer, setCustomer] = useState(
+    () => initialDraft?.customer || ""
+  );
+  const [exportDate, setExportDate] = useState(() => getTodayDateString());
+  const [note, setNote] = useState(() => initialDraft?.note || "");
+  const [ticketCode, setTicketCode] = useState(
+    () => initialDraft?.ticketCode || generateTicketCode("PX")
+  );
+  const [printData, setPrintData] = useState(null);
 
-    useEffect(() => {
-        const rawDraft = localStorage.getItem(DRAFT_KEY);
-        if (!rawDraft) return;
+  const { data: products = [], isLoading: isProductsLoading } = useQuery({
+    queryKey: ["products-for-stock-out"],
+    queryFn: async () => {
+      const res = await productService.getAll({
+        pageNumber: 1,
+        pageSize: 500,
+      });
+      return res?.data?.data || [];
+    },
+  });
 
-        try {
-            const draft = JSON.parse(rawDraft);
-            setItems(Array.isArray(draft.items) ? draft.items : []);
-            setCustomer(draft.customer || "");
-            setExportDate(getTodayDateString());
-            setNote(draft.note || "");
-            setTicketCode(draft.ticketCode || generateTicketCode("PX"));
-        } catch {
-            localStorage.removeItem(DRAFT_KEY);
-            setExportDate(getTodayDateString());
-        }
-    }, []);
+  const handleSaveDraft = () => {
+    const draft = { items, customer, exportDate, note, ticketCode };
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    toast.success("Đã lưu bản nháp phiếu xuất");
+  };
 
-    // Đã gộp và chỉ giữ 1 bản duy nhất ở đây
-    const handleSaveDraft = () => {
-        const draft = { items, customer, exportDate, note, ticketCode };
-        localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-        toast.success("Đã lưu bản nháp phiếu xuất");
-    };
+  const performResetDraft = () => {
+    setItems([]);
+    setCustomer("");
+    setExportDate(getTodayDateString());
+    setNote("");
+    setTicketCode(generateTicketCode("PX"));
+    localStorage.removeItem(DRAFT_KEY);
+    setIsCancelModalOpen(false);
+    toast.info("Đã hủy thao tác xuất kho");
+  };
 
-    const handleCancelDraft = () => {
-        const accepted = window.confirm(
-            "Bạn có chắc muốn hủy thao tác và xóa bản nháp hiện tại?",
+  const handleCancelDraft = () => {
+    if (items.length === 0 && !customer.trim() && !note.trim()) {
+      performResetDraft();
+      return;
+    }
+    setIsCancelModalOpen(true);
+  };
+
+  const handleAddItemToList = (data) => {
+    const existingItem = items.find((item) => item.productId === data.productId);
+    if (existingItem) {
+      const combinedQty =
+        Number(existingItem.quantity || 0) + Number(data.quantity || 0);
+      const maxStock = Number(data.currentStock ?? existingItem.currentStock ?? 0);
+      if (combinedQty > maxStock) {
+        toast.warning(
+          `Tổng số lượng xuất (${combinedQty}) vượt quá tồn kho (${maxStock}).`
         );
-        if (!accepted) return;
-
-        setItems([]);
-        setCustomer("");
-        setExportDate(getTodayDateString());
-        setNote("");
-        setTicketCode(generateTicketCode("PX"));
-        localStorage.removeItem(DRAFT_KEY);
-        toast.info("Đã hủy thao tác xuất kho");
-    };
-
-    const { data: products = [], isLoading: isProductsLoading } = useQuery({
-        queryKey: ["products-for-stock-out"],
-        queryFn: async () => {
-            const res = await productService.getAll({
-                pageNumber: 1,
-                pageSize: 100,
-            });
-            return res?.data?.data || [];
+        return;
+      }
+      setItems((prev) =>
+        prev.map((item) =>
+          item.productId === data.productId
+            ? {
+                ...item,
+                currentStock: maxStock,
+                quantity: combinedQty,
+                exportPrice: data.exportPrice,
+              }
+            : item
+        )
+      );
+    } else {
+      setItems((prev) => [
+        ...prev,
+        {
+          ...data,
+          currentStock: data.currentStock ?? 0,
+          tempId: `${Date.now()}-${Math.random()}`,
         },
-    });
+      ]);
+    }
+    setIsAddModalOpen(false);
+  };
 
-    const handleAddItemToList = (data) => {
-        const existingItemIndex = items.findIndex(
-            (item) => item.productId === data.productId,
-        );
-
-        if (existingItemIndex >= 0) {
-            const newItems = [...items];
-            const newQty = newItems[existingItemIndex].quantity + data.quantity;
-
-            if (newQty > data.currentStock) {
-                toast.warning(
-                    "Tổng số lượng xuất không được vượt quá tồn kho hiện tại",
-                );
-                return;
-            }
-            newItems[existingItemIndex].quantity = newQty;
-            newItems[existingItemIndex].exportPrice = data.exportPrice;
-            setItems(newItems);
-        } else {
-            setItems([...items, { ...data, tempId: Date.now() }]);
-        }
-        setIsAddModalOpen(false);
-    };
-
-    const updateQuantity = (id, newQty) => {
-        setItems(
-            items.map((item) => {
-                if (item.tempId === id) {
-                    const validQty = Math.max(
-                        1,
-                        Math.min(item.currentStock, newQty),
-                    );
-                    return { ...item, quantity: validQty };
-                }
-                return item;
-            }),
-        );
-    };
-
-    const removeItem = (id) => {
-        setItems(items.filter((item) => item.tempId !== id));
-    };
-
-    const updateExportPrice = (id, newPrice) => {
-        setItems(
-            items.map((item) => {
-                if (item.tempId === id) {
-                    return { ...item, exportPrice: Math.max(0, newPrice) };
-                }
-                return item;
-            }),
-        );
-    };
-
-    const totalInvoice = items.reduce(
-        (sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.exportPrice) || 0),
-        0,
+  const updateItemField = (id, field, value) => {
+    setItems((prev) =>
+      prev.map((item) =>
+        item.tempId === id ? { ...item, [field]: value } : item
+      )
     );
+  };
 
-    const createTicketMutation = useMutation({
-        mutationFn: (newTicket) => stockService.createOutwardTicket(newTicket),
-        onSuccess: (_, variables) => {
-            toast.success("Lưu phiếu xuất kho thành công");
+  const normalizeQuantityOnBlur = (id, rawVal) => {
+    setItems((prev) =>
+      prev.map((item) => {
+        if (item.tempId !== id) return item;
+        const maxStock = Math.max(1, Number(item.currentStock ?? 1));
+        const parsed = Number.parseInt(rawVal, 10) || 1;
+        return {
+          ...item,
+          quantity: Math.max(1, Math.min(maxStock, parsed)),
+        };
+      })
+    );
+  };
 
-            setPrintData({
-                code: variables?.code || ticketCode,
-                date: exportDate,
-                partnerName: customer,
-                note,
-                items: [...items], // copy danh sách sản phẩm
-            });
+  const removeItem = (id) => {
+    setItems((prev) => prev.filter((item) => item.tempId !== id));
+  };
 
-            setItems([]);
-            setCustomer("");
-            setExportDate(getTodayDateString());
-            setNote("");
-            setTicketCode(generateTicketCode("PX"));
-            localStorage.removeItem(DRAFT_KEY);
-            queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
-            queryClient.invalidateQueries({ queryKey: ["stock-history"] });
-        },
-        onError: (error) => {
-            const message =
-                error?.response?.data?.message ||
-                error?.response?.data ||
-                "Có lỗi xảy ra khi lưu phiếu xuất";
-            toast.error(String(message));
-        },
+  const totalInvoice = items.reduce(
+    (sum, item) =>
+      sum +
+      Math.max(1, Number(item.quantity) || 0) *
+        Math.max(0, Number(item.exportPrice) || 0),
+    0
+  );
+
+  const createTicketMutation = useMutation({
+    mutationFn: ({ payload }) => stockService.createOutwardTicket(payload),
+    onSuccess: (_, variables) => {
+      toast.success("Lưu phiếu xuất kho thành công");
+
+      setPrintData(variables.printSnapshot);
+
+      setItems([]);
+      setCustomer("");
+      setExportDate(getTodayDateString());
+      setNote("");
+      setTicketCode(generateTicketCode("PX"));
+      localStorage.removeItem(DRAFT_KEY);
+
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["products-for-stock-in"] });
+      queryClient.invalidateQueries({ queryKey: ["products-for-stock-out"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["stock-history"] });
+      queryClient.invalidateQueries({ queryKey: ["report-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["report-business"] });
+    },
+    onError: (error) => {
+      toast.error(
+        extractApiErrorMessage(error, "Có lỗi xảy ra khi lưu phiếu xuất")
+      );
+    },
+  });
+
+  const handleSubmit = () => {
+    if (items.length === 0) {
+      toast.warning("Phiếu xuất cần ít nhất một sản phẩm");
+      return;
+    }
+
+    const codeForSubmit = ticketCode.trim() || generateTicketCode("PX");
+    if (!ticketCode.trim()) {
+      setTicketCode(codeForSubmit);
+    }
+
+    const formattedItems = items.map((item) => ({
+      productId: item.productId,
+      quantity: Math.max(1, Number.parseInt(String(item.quantity), 10) || 1),
+      price: Math.max(0, Number.parseInt(String(item.exportPrice), 10) || 0),
+    }));
+
+    const trimmedCustomer = customer.trim();
+    const trimmedNote = note.trim();
+    const combinedNote = trimmedCustomer
+      ? trimmedNote
+        ? `Khách: ${trimmedCustomer} — ${trimmedNote}`
+        : `Khách: ${trimmedCustomer}`
+      : trimmedNote;
+
+    createTicketMutation.mutate({
+      payload: {
+        code: codeForSubmit,
+        reason: trimmedCustomer || undefined,
+        note: combinedNote,
+        items: formattedItems,
+      },
+      printSnapshot: {
+        code: codeForSubmit,
+        date: exportDate,
+        partnerName: trimmedCustomer || "Khách lẻ",
+        note: trimmedNote,
+        items: items.map((item) => ({
+          ...item,
+          quantity: Math.max(1, Number.parseInt(String(item.quantity), 10) || 1),
+          exportPrice: Math.max(
+            0,
+            Number.parseInt(String(item.exportPrice), 10) || 0
+          ),
+        })),
+      },
     });
+  };
 
-    const handleSubmit = () => {
-        if (items.length === 0) {
-            toast.warning("Phiếu xuất cần ít nhất một sản phẩm");
-            return;
-        }
-
-        const codeForSubmit = ticketCode.trim() || generateTicketCode("PX");
-        if (!ticketCode.trim()) {
-            setTicketCode(codeForSubmit);
-        }
-
-        const formattedItems = items.map((item) => ({
-            productId: item.productId,
-            quantity: item.quantity,
-            price: Math.max(0, Number(item.exportPrice) || 0),
-        }));
-
-        // Gọi mutation 1 lần duy nhất với đầy đủ dữ liệu
-        createTicketMutation.mutate({
-            code: codeForSubmit,
-            note,
-            items: formattedItems,
-        });
-    };
-
-    return (
-        <div className="max-w-7xl mx-auto">
-            <div className="mb-10">
-                <h2 className="text-4xl font-black tracking-tight text-slate-900 mb-3 uppercase">
-                    Xuất kho hàng hóa
-                </h2>
-                <p className="text-slate-500 text-base max-w-lg font-medium">
-                    Quản lý quy trình xuất hàng đi và đảm bảo lưu lượng hàng hóa
-                    rời kho chính xác.
-                </p>
-            </div>
-
-            <div className="grid grid-cols-12 gap-8">
-                <div className="col-span-12 lg:col-span-4 flex flex-col gap-6">
-                    <section className="bg-surface-container-lowest p-8 rounded-xl shadow-sm border border-outline-variant/10 relative overflow-hidden">
-                        <div className="absolute top-0 left-0 w-1.5 h-full bg-primary"></div>
-                        <h3 className="text-sm font-bold uppercase tracking-[0.1em] text-primary mb-8">
-                            Thông tin chung
-                        </h3>
-
-                        <div className="space-y-6">
-                            <div className="space-y-2.5">
-                                <Label
-                                    htmlFor="ma-xuat"
-                                    className="text-xs font-bold uppercase tracking-wider text-outline"
-                                >
-                                    Mã đơn xuất
-                                </Label>
-                                <Input
-                                    id="ma-xuat"
-                                    placeholder="Mã phiếu được tạo tự động"
-                                    value={ticketCode}
-                                    readOnly
-                                    className="bg-surface-container-low border-outline-variant/30 focus-visible:ring-primary font-mono text-base h-12 shadow-sm"
-                                />
-                            </div>
-                            <div className="space-y-2.5">
-                                <Label
-                                    htmlFor="khach-hang"
-                                    className="text-xs font-bold uppercase tracking-wider text-outline"
-                                >
-                                    Khách hàng / Dự án
-                                </Label>
-                                <Input
-                                    id="khach-hang"
-                                    placeholder="Nhập tên đối tác..."
-                                    value={customer}
-                                    onChange={(e) =>
-                                        setCustomer(e.target.value)
-                                    }
-                                    className="bg-surface-container-low border-outline-variant/30 focus-visible:ring-primary text-base h-12 shadow-sm"
-                                />
-                            </div>
-                            <div className="space-y-2.5">
-                                <Label
-                                    htmlFor="ngay-xuat"
-                                    className="text-xs font-bold uppercase tracking-wider text-outline"
-                                >
-                                    Ngày xuất
-                                </Label>
-                                <Input
-                                    id="ngay-xuat"
-                                    type="date"
-                                    value={exportDate}
-                                    readOnly
-                                    disabled
-                                    className="bg-slate-100 border-outline-variant/30 text-base h-12 shadow-sm block cursor-not-allowed"
-                                />
-                            </div>
-                            <div className="space-y-2.5">
-                                <Label
-                                    htmlFor="ly-do"
-                                    className="text-xs font-bold uppercase tracking-wider text-outline"
-                                >
-                                    Ghi chú
-                                </Label>
-                                <textarea
-                                    id="ly-do"
-                                    value={note}
-                                    onChange={(e) => setNote(e.target.value)}
-                                    className="flex w-full rounded-md border border-outline-variant/30 bg-surface-container-low px-4 py-3 text-base shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary resize-none"
-                                    placeholder="Ghi chú thêm cho phiếu xuất (không bắt buộc)..."
-                                    rows="4"
-                                ></textarea>
-                            </div>
-                        </div>
-                    </section>
-
-                    <div className="bg-primary text-white p-8 rounded-xl shadow-lg relative overflow-hidden flex-1">
-                        <div className="absolute -right-4 -bottom-4 opacity-10">
-                            <span className="material-symbols-outlined text-9xl">
-                                inventory
-                            </span>
-                        </div>
-                        <p className="text-xs font-bold uppercase tracking-widest opacity-80 mb-2">
-                            Tổng giá trị xuất kho
-                        </p>
-                        <h4 className="text-4xl font-black mb-6 truncate">
-                            {totalInvoice.toLocaleString()} <span className="text-xl font-medium opacity-60">đ</span>
-                        </h4>
-                        <div className="flex items-center gap-2 text-sm bg-white/10 w-fit px-4 py-2 rounded-full backdrop-blur-md">
-                            <span className="material-symbols-outlined text-sm">
-                                verified
-                            </span>
-                            <span>Trạng thái: Đang soạn thảo</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="col-span-12 lg:col-span-8">
-                    <div className="bg-surface-container-lowest rounded-xl shadow-sm border border-outline-variant/10 flex flex-col h-full overflow-hidden">
-                        <div className="p-8 flex justify-between items-center border-b border-outline-variant/10">
-                            <h3 className="text-sm font-bold uppercase tracking-[0.1em] text-slate-500 flex items-center gap-2">
-                                <span className="material-symbols-outlined text-lg">
-                                    list_alt
-                                </span>{" "}
-                                Danh sách sản phẩm xuất
-                            </h3>
-                            <button
-                                onClick={() => setIsAddModalOpen(true)}
-                                className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white bg-[#003d9b] hover:bg-blue-700 px-4 py-2.5 rounded-xl transition-all shadow-lg shadow-blue-900/20"
-                            >
-                                <span className="material-symbols-outlined text-base">
-                                    add_circle
-                                </span>{" "}
-                                Thêm sản phẩm
-                            </button>
-                        </div>
-
-                        <div className="flex-1 overflow-x-auto">
-                            <table className="w-full text-left border-collapse">
-                                <thead>
-                                    <tr>
-                                        <th className="px-8 py-5 text-xs font-bold text-slate-400 uppercase tracking-wider">
-                                            Mã
-                                        </th>
-                                        <th className="px-8 py-5 text-xs font-bold text-slate-400 uppercase tracking-wider">
-                                            Tên sản phẩm
-                                        </th>
-                                        <th className="px-8 py-5 text-xs font-bold text-slate-400 uppercase tracking-wider text-right">
-                                            Tồn kho hiện tại
-                                        </th>
-                                        <th className="px-8 py-5 text-xs font-bold text-slate-400 uppercase tracking-wider text-center">
-                                            Số lượng xuất
-                                        </th>
-                                        <th className="px-8 py-5 text-xs font-bold text-slate-400 uppercase tracking-wider text-right">
-                                            Đơn giá
-                                        </th>
-                                        <th className="px-8 py-5 text-xs font-bold text-slate-400 uppercase tracking-wider text-right">
-                                            Thành tiền
-                                        </th>
-                                        <th className="px-8 py-5"></th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-outline-variant/10">
-                                    {items.length === 0 ? (
-                                        <tr>
-                                            <td
-                                                colSpan="7"
-                                                className="px-8 py-20 text-center text-slate-400 font-bold uppercase tracking-widest text-xs"
-                                            >
-                                                Chưa có sản phẩm nào trong phiếu
-                                            </td>
-                                        </tr>
-                                    ) : (
-                                        items.map((item) => (
-                                            <tr
-                                                key={item.tempId}
-                                                className="hover:bg-surface-container-low/40 transition-colors"
-                                            >
-                                                <td className="px-8 py-6 font-mono text-sm font-bold text-primary">
-                                                    {item.sku ||
-                                                        `SP-${item.productId}`}
-                                                </td>
-                                                <td className="px-8 py-6">
-                                                    <p className="text-base font-bold text-slate-900 mb-1">
-                                                        {item.name}
-                                                    </p>
-                                                    <p className="text-xs text-slate-400 uppercase">
-                                                        {item.category}
-                                                    </p>
-                                                </td>
-                                                <td className="px-8 py-6 text-right">
-                                                    <span className="text-base font-medium text-slate-600">
-                                                        {item.currentStock.toLocaleString()}
-                                                    </span>
-                                                </td>
-                                                <td className="px-8 py-6 text-center">
-                                                    <Input
-                                                        type="number"
-                                                        min="1"
-                                                        max={item.currentStock}
-                                                        value={item.quantity}
-                                                        onChange={(e) =>
-                                                            updateQuantity(
-                                                                item.tempId,
-                                                                parseInt(
-                                                                    e.target
-                                                                        .value,
-                                                                    10,
-                                                                ) || 1,
-                                                            )
-                                                        }
-                                                        className="w-24 h-10 mx-auto text-center bg-surface-container-low border-outline-variant/30 focus-visible:ring-primary font-bold text-base shadow-sm"
-                                                    />
-                                                </td>
-                                                <td className="px-8 py-6 text-right">
-                                                    <Input
-                                                        type="number"
-                                                        min="0"
-                                                        value={item.exportPrice || 0}
-                                                        onChange={(e) =>
-                                                            updateExportPrice(
-                                                                item.tempId,
-                                                                parseInt(e.target.value, 10) || 0,
-                                                            )
-                                                        }
-                                                        className="w-32 h-10 ml-auto text-right bg-surface-container-low border-outline-variant/30 focus-visible:ring-primary font-medium text-slate-700 text-base shadow-sm"
-                                                    />
-                                                </td>
-                                                <td className="px-8 py-6 text-right font-bold text-primary whitespace-nowrap">
-                                                    {(
-                                                        (Number(item.quantity) || 0) *
-                                                        (Number(item.exportPrice) || 0)
-                                                    ).toLocaleString()} đ
-                                                </td>
-                                                <td className="px-8 py-6 text-right">
-                                                    <button
-                                                        onClick={() =>
-                                                            removeItem(
-                                                                item.tempId,
-                                                            )
-                                                        }
-                                                        className="text-error/50 hover:text-error transition-colors"
-                                                    >
-                                                        <span className="material-symbols-outlined text-xl">
-                                                            delete
-                                                        </span>
-                                                    </button>
-                                                </td>
-                                            </tr>
-                                        ))
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-
-                        <div className="p-8 border-t border-outline-variant/10 flex items-center justify-between mt-auto">
-                            <div className="flex items-center gap-6">
-                                <button
-                                    onClick={handleSaveDraft}
-                                    className="text-base font-bold text-slate-600 hover:text-slate-900 transition-colors"
-                                >
-                                    Lưu bản nháp
-                                </button>
-                                <button
-                                    onClick={handleCancelDraft}
-                                    className="text-base font-bold text-error hover:text-red-700 transition-colors"
-                                >
-                                    Hủy bỏ
-                                </button>
-                            </div>
-                            <button
-                                onClick={handleSubmit}
-                                disabled={
-                                    items.length === 0 ||
-                                    createTicketMutation.isPending
-                                }
-                                className="bg-primary text-white px-8 py-4 rounded-xl text-base font-bold shadow-lg shadow-primary/30 flex items-center gap-3 hover:scale-[1.02] active:scale-95 transition-all disabled:opacity-50 disabled:active:scale-100"
-                            >
-                                {createTicketMutation.isPending
-                                    ? "Đang xử lý..."
-                                    : "Xác nhận xuất kho"}
-                                <span className="material-symbols-outlined text-xl">
-                                    {createTicketMutation.isPending
-                                        ? "sync"
-                                        : "rocket_launch"}
-                                </span>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <Modal
-                isOpen={isAddModalOpen}
-                onClose={() => setIsAddModalOpen(false)}
-                title="Tìm & Chọn Hàng Xuất Kho"
-            >
-                <AddStockOutItemForm
-                    products={products}
-                    isLoading={isProductsLoading}
-                    onAdd={handleAddItemToList}
-                    onClose={() => setIsAddModalOpen(false)}
-                />
-            </Modal>
-
-            {/* Modal hiển thị báo thành công & in phiếu */}
-            <PrintTicketModal
-                isOpen={!!printData}
-                onClose={() => setPrintData(null)}
-                ticketData={printData}
-                type="OUT"
-            />
+  return (
+    <PageWrapper>
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
+            Xuất kho hàng hóa
+          </h2>
+          <p className="text-sm text-slate-500 mt-1">
+            Lập phiếu xuất giao hàng và kiểm soát tồn kho thực tế theo thời gian
+            thực.
+          </p>
         </div>
-    );
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left: Product Table */}
+          <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
+            <div className="px-6 py-4 flex items-center justify-between border-b border-slate-100">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
+                <ClipboardList size={18} className="text-orange-600" />
+                Danh sách hàng xuất ({items.length})
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAddModalOpen(true)}
+                className="inline-flex items-center gap-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 px-3.5 py-2 rounded-xl shadow-sm transition-colors"
+              >
+                <PlusCircle size={15} />
+                Thêm sản phẩm
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[660px]">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+                    <th className="px-4 py-3">Mã</th>
+                    <th className="px-4 py-3">Sản phẩm</th>
+                    <th className="px-4 py-3 text-right">Tồn kho</th>
+                    <th className="px-4 py-3 text-center">Số lượng xuất</th>
+                    <th className="px-4 py-3 text-right">Đơn giá (đ)</th>
+                    <th className="px-4 py-3 text-right">Thành tiền</th>
+                    <th className="px-4 py-3 w-12" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {items.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="px-6 py-16 text-center text-sm text-slate-400"
+                      >
+                        Chưa có sản phẩm nào trong phiếu xuất. Nhấn &ldquo;Thêm
+                        sản phẩm&rdquo; để chọn hàng.
+                      </td>
+                    </tr>
+                  ) : (
+                    items.map((item) => (
+                      <tr
+                        key={item.tempId}
+                        className="hover:bg-slate-50/60 transition-colors"
+                      >
+                        <td className="px-4 py-3.5 font-mono text-xs font-semibold text-blue-700">
+                          {item.sku || `SP-${item.productId}`}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <p className="font-semibold text-slate-900">
+                            {item.name}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {item.category}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3.5 text-right tabular-nums text-slate-600 font-medium">
+                          {Number(item.currentStock ?? 0).toLocaleString(
+                            "vi-VN"
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5 text-center">
+                          <Input
+                            type="number"
+                            min="1"
+                            max={item.currentStock ?? undefined}
+                            value={item.quantity}
+                            onChange={(e) =>
+                              updateItemField(
+                                item.tempId,
+                                "quantity",
+                                e.target.value
+                              )
+                            }
+                            onBlur={(e) =>
+                              normalizeQuantityOnBlur(
+                                item.tempId,
+                                e.target.value
+                              )
+                            }
+                            className="w-20 h-9 mx-auto text-center font-semibold tabular-nums"
+                          />
+                        </td>
+                        <td className="px-4 py-3.5 text-right">
+                          <Input
+                            type="number"
+                            min="0"
+                            value={item.exportPrice ?? 0}
+                            onChange={(e) =>
+                              updateItemField(
+                                item.tempId,
+                                "exportPrice",
+                                e.target.value
+                              )
+                            }
+                            onBlur={(e) =>
+                              updateItemField(
+                                item.tempId,
+                                "exportPrice",
+                                Math.max(
+                                  0,
+                                  Number.parseInt(e.target.value, 10) || 0
+                                )
+                              )
+                            }
+                            className="w-28 h-9 ml-auto text-right font-medium tabular-nums"
+                          />
+                        </td>
+                        <td className="px-4 py-3.5 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                          {(
+                            Math.max(1, Number(item.quantity) || 0) *
+                            Math.max(0, Number(item.exportPrice) || 0)
+                          ).toLocaleString("vi-VN")}{" "}
+                          đ
+                        </td>
+                        <td className="px-4 py-3.5 text-right">
+                          <button
+                            type="button"
+                            aria-label="Xóa dòng"
+                            onClick={() => removeItem(item.tempId)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/50 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  onClick={handleSaveDraft}
+                  className="text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors"
+                >
+                  Lưu bản nháp
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCancelDraft}
+                  className="text-xs font-semibold text-red-600 hover:text-red-700 transition-colors"
+                >
+                  Hủy bỏ
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={handleSubmit}
+                disabled={items.length === 0 || createTicketMutation.isPending}
+                className="inline-flex items-center gap-2 bg-orange-600 hover:bg-orange-700 text-white px-5 h-10 rounded-xl text-sm font-semibold shadow-sm shadow-orange-600/20 transition-colors disabled:opacity-50"
+              >
+                {createTicketMutation.isPending ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : (
+                  <Send size={16} />
+                )}
+                {createTicketMutation.isPending
+                  ? "Đang xử lý..."
+                  : "Xác nhận xuất kho"}
+              </button>
+            </div>
+          </div>
+
+          {/* Right: Ticket Metadata & Summary */}
+          <div className="lg:col-span-4 space-y-5 lg:sticky lg:top-24">
+            <section className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <h3 className="text-sm font-bold text-slate-900 pb-3 border-b border-slate-100">
+                Thông tin phiếu xuất
+              </h3>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="ma-xuat">Mã đơn xuất</Label>
+                <Input
+                  id="ma-xuat"
+                  value={ticketCode}
+                  readOnly
+                  className="bg-slate-50 font-mono text-xs font-semibold text-slate-600"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="khach-hang">Khách hàng / Dự án</Label>
+                <Input
+                  id="khach-hang"
+                  placeholder="Nhập tên khách hàng hoặc dự án..."
+                  value={customer}
+                  onChange={(e) => setCustomer(e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="ngay-xuat">Ngày xuất</Label>
+                <Input
+                  id="ngay-xuat"
+                  type="date"
+                  value={exportDate}
+                  readOnly
+                  disabled
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="ly-do">Ghi chú</Label>
+                <textarea
+                  id="ly-do"
+                  value={note}
+                  maxLength={400}
+                  onChange={(e) => setNote(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 resize-none"
+                  placeholder="Ghi chú thêm cho phiếu xuất..."
+                  rows={3}
+                />
+              </div>
+            </section>
+
+            <div className="bg-gradient-to-br from-slate-800 to-slate-900 text-white p-6 rounded-2xl shadow-lg relative overflow-hidden">
+              <PackageCheck
+                size={110}
+                className="absolute -right-4 -bottom-4 opacity-10"
+              />
+              <p className="text-xs font-medium text-slate-300 mb-1">
+                Tổng giá trị xuất kho
+              </p>
+              <div className="text-3xl font-bold tabular-nums mb-4">
+                {totalInvoice.toLocaleString("vi-VN")}{" "}
+                <span className="text-base font-medium text-slate-300">đ</span>
+              </div>
+              <div className="inline-flex items-center gap-1.5 text-xs bg-white/15 px-3 py-1.5 rounded-full backdrop-blur-sm">
+                <CheckCircle2 size={14} className="text-emerald-400" />
+                <span>Trạng thái: Đang soạn thảo</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <Modal
+          isOpen={isAddModalOpen}
+          onClose={() => setIsAddModalOpen(false)}
+          title="Tìm & Chọn hàng xuất kho"
+        >
+          <AddStockOutItemForm
+            products={products}
+            isLoading={isProductsLoading}
+            onAdd={handleAddItemToList}
+            onClose={() => setIsAddModalOpen(false)}
+          />
+        </Modal>
+
+        <PrintTicketModal
+          isOpen={Boolean(printData)}
+          onClose={() => setPrintData(null)}
+          ticketData={printData}
+          type="OUT"
+        />
+
+        <Modal
+          isOpen={isCancelModalOpen}
+          onClose={() => setIsCancelModalOpen(false)}
+          title="Xác nhận hủy phiếu xuất"
+          maxWidth="max-w-md"
+        >
+          <div className="space-y-5">
+            <p className="text-sm text-slate-600">
+              Bạn có chắc muốn hủy thao tác và xóa toàn bộ bản nháp phiếu xuất
+              hiện tại không?
+            </p>
+            <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setIsCancelModalOpen(false)}
+                className="px-4 h-10 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+              >
+                Tiếp tục soạn
+              </button>
+              <button
+                type="button"
+                onClick={performResetDraft}
+                className="px-5 h-10 rounded-xl text-sm font-semibold bg-red-600 hover:bg-red-700 text-white transition-colors"
+              >
+                Xác nhận hủy
+              </button>
+            </div>
+          </div>
+        </Modal>
+      </div>
+    </PageWrapper>
+  );
 }

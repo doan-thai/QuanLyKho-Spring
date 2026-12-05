@@ -1,261 +1,359 @@
 import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Search, Loader2, ArrowDownLeft, ArrowUpRight } from "lucide-react";
+import { motion as Motion } from "framer-motion";
+import {
+  Search,
+  ArrowDownLeft,
+  ArrowUpRight,
+  AlertCircle,
+  FileText,
+} from "lucide-react";
+import PageWrapper from "../../components/layout/PageWrapper";
+import { TableRowsSkeleton } from "../../components/ui/Skeleton";
 import { stockService } from "../../services/stockService";
-
-// IMPORT Modal và nút In của bạn (Sửa đường dẫn nếu cần)
-import Modal from "../../components/ui/Modal"; 
-import PrintActionButton from "../../components/print/PrintActionButton"; 
+import Modal from "../../components/ui/Modal";
+import PrintActionButton from "../../components/print/PrintActionButton";
 
 const resolveTransactionType = (item) =>
-    String(item?.type || item?.transactionType || "").toUpperCase();
+  String(item?.type || item?.transactionType || "").toUpperCase();
 
 const isImportTransaction = (item) => {
-    const transactionType = resolveTransactionType(item);
-    return (
-        transactionType.includes("IMPORT") ||
-        transactionType === "IN" ||
-        transactionType.includes("NHAP")
-    );
+  const transactionType = resolveTransactionType(item);
+  return (
+    transactionType.includes("IMPORT") ||
+    transactionType === "IN" ||
+    transactionType.includes("NHAP")
+  );
+};
+
+const formatDateTime = (raw) => {
+  if (!raw) return "-";
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? "-" : d.toLocaleString("vi-VN");
+};
+
+const formatDateOnly = (raw) => {
+  if (!raw) return "-";
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? "-" : d.toLocaleDateString("vi-VN");
 };
 
 export default function StockInHistory() {
-    const [activeLogType, setActiveLogType] = useState("ALL");
-    const [searchTerm, setSearchTerm] = useState("");
-    
-    // 1. Thêm state để lưu trữ dòng (giao dịch) đang được click chọn
-    const [selectedTransaction, setSelectedTransaction] = useState(null);
+  const [activeLogType, setActiveLogType] = useState("ALL");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [selectedTransaction, setSelectedTransaction] = useState(null);
 
-    const { data: history = [], isLoading } = useQuery({
-        queryKey: ["stock-history"],
-        queryFn: async () => {
-            try {
-                const res = await stockService.getHistory();
-                return Array.isArray(res?.data) ? res.data : [];
-            } catch {
-                return [];
-            }
-        },
-    });
+  const {
+    data: history = [],
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
+    queryKey: ["stock-history"],
+    queryFn: async () => {
+      const res = await stockService.getHistory({ limit: 300 });
+      return Array.isArray(res?.data) ? res.data : [];
+    },
+  });
 
-    const filteredLogs = history.filter((item) => {
-        const isIn = isImportTransaction(item);
-        const itemType = isIn ? "IN" : "OUT";
-        const matchTab = activeLogType === "ALL" || itemType === activeLogType;
-        const searchLower = searchTerm.toLowerCase();
-        const matchSearch =
-            String(item.id || "")
-                .toLowerCase()
-                .includes(searchLower) ||
-            String(item.productName || item.name || "")
-                .toLowerCase()
-                .includes(searchLower);
-        return matchTab && matchSearch;
-    });
+  const filteredLogs = history.filter((item) => {
+    const isIn = isImportTransaction(item);
+    const itemType = isIn ? "IN" : "OUT";
+    const matchTab = activeLogType === "ALL" || itemType === activeLogType;
+    const searchLower = searchTerm.trim().toLowerCase();
+    const matchSearch =
+      searchLower === "" ||
+      String(item.id || "")
+        .toLowerCase()
+        .includes(searchLower) ||
+      String(item.productName || item.name || "")
+        .toLowerCase()
+        .includes(searchLower) ||
+      String(item.note || "")
+        .toLowerCase()
+        .includes(searchLower);
+    return matchTab && matchSearch;
+  });
 
-    return (
-        <div className="w-full not-italic">
-            <div className="mb-8">
-                <h2 className="text-4xl font-black tracking-tight text-slate-900 mb-2 uppercase">
-                    Nhật ký giao dịch
-                </h2>
-                <p className="text-slate-500 text-base font-medium">
-                    Tra cứu toàn bộ luồng hàng hóa nhập và xuất khỏi hệ thống.
-                </p>
-            </div>
-
-            <div className="bg-white p-6 md:p-8 rounded-[32px] border border-slate-200 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
-                    <h3 className="text-xl font-black uppercase tracking-tight text-slate-900">
-                        Chi tiết vận hành
-                    </h3>
-                    <div className="inline-flex bg-slate-100 p-1.5 rounded-2xl">
-                        <button
-                            onClick={() => setActiveLogType("ALL")}
-                            className={`px-5 py-2.5 text-xs font-black uppercase rounded-xl transition-all ${activeLogType === "ALL" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}
-                        >
-                            Tất cả
-                        </button>
-                        <button
-                            onClick={() => setActiveLogType("IN")}
-                            className={`px-5 py-2.5 text-xs font-black uppercase rounded-xl inline-flex items-center gap-2 transition-all ${activeLogType === "IN" ? "bg-white text-blue-700 shadow-sm" : "text-slate-500"}`}
-                        >
-                            <ArrowDownLeft size={16} strokeWidth={3} /> Nhập
-                        </button>
-                        <button
-                            onClick={() => setActiveLogType("OUT")}
-                            className={`px-5 py-2.5 text-xs font-black uppercase rounded-xl inline-flex items-center gap-2 transition-all ${activeLogType === "OUT" ? "bg-white text-orange-700 shadow-sm" : "text-slate-500"}`}
-                        >
-                            <ArrowUpRight size={16} strokeWidth={3} /> Xuất
-                        </button>
-                    </div>
-                </div>
-
-                <div className="mb-8 relative group">
-                    <Search
-                        size={22}
-                        className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-600 transition-colors"
-                    />
-                    <input
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                        placeholder="Tìm theo mã giao dịch hoặc tên sản phẩm..."
-                        className="w-full pl-14 pr-6 h-16 bg-slate-50 border-2 border-transparent focus:border-blue-500/20 focus:bg-white rounded-2xl text-lg font-bold text-slate-900 outline-none transition-all placeholder:text-slate-400"
-                    />
-                </div>
-
-                <div className="overflow-x-auto">
-                    <table className="w-full min-w-[900px] text-left border-separate border-spacing-y-2">
-                        <thead>
-                            <tr className="text-slate-400 uppercase tracking-[0.2em] text-[11px] font-black">
-                                <th className="px-6 py-4">Mã GD</th>
-                                <th className="px-6 py-4">Sản phẩm</th>
-                                <th className="px-6 py-4 text-center">Loại</th>
-                                <th className="px-6 py-4 text-right">
-                                    Số lượng
-                                </th>
-                                <th className="px-6 py-4">Thời gian</th>
-                                <th className="px-6 py-4 text-right">
-                                    Ghi chú
-                                </th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {isLoading ? (
-                                <tr>
-                                    <td
-                                        colSpan="6"
-                                        className="py-20 text-center"
-                                    >
-                                        <Loader2
-                                            className="animate-spin mx-auto text-blue-700"
-                                            size={40}
-                                        />
-                                    </td>
-                                </tr>
-                            ) : (
-                                filteredLogs.map((item, index) => {
-                                    const isIn = isImportTransaction(item);
-                                    return (
-                                        // 2. Thêm onClick và cursor-pointer để click được
-                                        <tr
-                                            key={index}
-                                            onClick={() => setSelectedTransaction(item)}
-                                            className="bg-white hover:bg-slate-50 transition-all group cursor-pointer"
-                                        >
-                                            <td className="px-6 py-5 font-mono font-black text-slate-400 group-hover:text-blue-700">
-                                                #{item.id}
-                                            </td>
-                                            <td className="px-6 py-5 text-lg font-black text-slate-900 uppercase tracking-tighter">
-                                                {item.productName || "-"}
-                                            </td>
-                                            <td className="px-6 py-5 text-center">
-                                                <span
-                                                    className={`px-4 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-widest ${isIn ? "bg-blue-100 text-blue-700" : "bg-orange-100 text-orange-700"}`}
-                                                >
-                                                    {isIn ? "Nhập" : "Xuất"}
-                                                </span>
-                                            </td>
-                                            <td className="px-6 py-5 text-right text-xl font-black text-slate-900">
-                                                {item.quantity || 0}
-                                            </td>
-                                            <td className="px-6 py-5 text-sm font-bold text-slate-500">
-                                                {new Date(
-                                                    item.date || item.transactionDate || Date.now(),
-                                                ).toLocaleString("vi-VN")}
-                                            </td>
-                                            <td className="px-6 py-5 text-right text-sm font-medium text-slate-400 italic">
-                                                {item.note || "-"}
-                                            </td>
-                                        </tr>
-                                    );
-                                })
-                            )}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            {/* 3. Đặt Modal ở cuối trang để hiển thị chi tiết khi click */}
-            <Modal
-                isOpen={!!selectedTransaction}
-                onClose={() => setSelectedTransaction(null)}
-                title="Chi tiết giao dịch"
-            >
-                {selectedTransaction && (
-                    <div className="p-4 flex flex-col gap-6">
-                        {/* Header của Modal */}
-                        <div className="flex justify-between items-start border-b border-slate-100 pb-6">
-                            <div>
-                                <p className="text-xs text-slate-400 uppercase font-bold tracking-widest mb-1">
-                                    Mã phiếu
-                                </p>
-                                <h3 className="text-3xl font-black text-slate-900 font-mono">
-                                    #{selectedTransaction.id}
-                                </h3>
-                                <p className="text-slate-500 mt-2 text-sm">
-                                    {new Date(selectedTransaction.date || Date.now()).toLocaleString("vi-VN")}
-                                </p>
-                            </div>
-                            
-                            <div className="flex flex-col items-end gap-3">
-                                {/* Trạng thái Nhập/Xuất */}
-                                <span className={`px-4 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-widest ${
-                                    isImportTransaction(selectedTransaction)
-                                    ? "bg-blue-100 text-blue-700" 
-                                    : "bg-orange-100 text-orange-700"
-                                }`}>
-                                    {isImportTransaction(selectedTransaction)
-                                     ? "NHẬP KHO" : "XUẤT KHO"}
-                                </span>
-
-                                {/* NÚT IN MÀ BẠN CẦN LÀ Ở ĐÂY */}
-                                <PrintActionButton 
-                                    ticketData={{
-                                        code: selectedTransaction.id,
-                                        date: new Date(selectedTransaction.date || Date.now()).toLocaleDateString("vi-VN"),
-                                        partnerName: selectedTransaction.partnerName || "Không có",
-                                        reason: selectedTransaction.note || "Hệ thống ghi nhận",
-                                        // Vì bảng lịch sử hiện theo từng dòng SP, ta gói nó vào array items để in
-                                        items: [{
-                                            sku: selectedTransaction.productId, 
-                                            name: selectedTransaction.productName,
-                                            quantity: selectedTransaction.quantity
-                                        }]
-                                    }} 
-                                    type={isImportTransaction(selectedTransaction) ? "IN" : "OUT"}
-                                    // CSS tùy chỉnh cho cục nút bấm in trong modal
-                                    className="bg-slate-100 hover:bg-blue-600 hover:text-white rounded-lg transition-colors p-2"
-                                />
-                            </div>
-                        </div>
-
-                        {/* Nội dung chính trong Modal */}
-                        <div className="bg-slate-50 rounded-2xl p-6 space-y-5">
-                            <div>
-                                <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Sản phẩm</p>
-                                <p className="text-xl font-black text-slate-900 uppercase">
-                                    {selectedTransaction.productName || "-"}
-                                </p>
-                            </div>
-                            <div className="flex justify-between items-center">
-                                <div>
-                                    <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Số lượng</p>
-                                    <p className="text-2xl font-black text-slate-900">
-                                        {selectedTransaction.quantity || 0}
-                                    </p>
-                                </div>
-                            </div>
-                            <div>
-                                <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Ghi chú</p>
-                                <p className="text-base font-medium text-slate-700 italic">
-                                    {selectedTransaction.note || "Không có ghi chú thêm."}
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-                )}
-            </Modal>
+  return (
+    <PageWrapper>
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
+            Nhật ký giao dịch kho
+          </h2>
+          <p className="text-sm text-slate-500 mt-1">
+            Tra cứu lịch sử nhập xuất và in lại phiếu chi tiết khi cần thiết.
+          </p>
         </div>
-    );
+
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="relative flex-1 max-w-md">
+              <Search
+                size={17}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Tìm theo mã GD, tên sản phẩm, ghi chú..."
+                className="w-full h-10 pl-10 pr-4 bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 rounded-xl text-sm text-slate-900 outline-none transition-colors"
+              />
+            </div>
+
+            <div className="inline-flex bg-slate-100 p-1 rounded-xl self-start">
+              {[
+                { key: "ALL", label: "Tất cả", activeText: "text-slate-900" },
+                {
+                  key: "IN",
+                  label: "Nhập kho",
+                  icon: ArrowDownLeft,
+                  activeText: "text-blue-700",
+                },
+                {
+                  key: "OUT",
+                  label: "Xuất kho",
+                  icon: ArrowUpRight,
+                  activeText: "text-orange-700",
+                },
+              ].map((tab) => {
+                const TabIcon = tab.icon;
+                const isActive = activeLogType === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setActiveLogType(tab.key)}
+                    className={`relative z-0 px-3.5 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors ${
+                      isActive
+                        ? tab.activeText
+                        : "text-slate-500 hover:text-slate-800"
+                    }`}
+                  >
+                    {isActive && (
+                      <Motion.span
+                        layoutId="history-log-tab"
+                        transition={{ type: "spring", stiffness: 520, damping: 38 }}
+                        className="absolute inset-0 rounded-lg bg-white shadow-sm -z-10"
+                      />
+                    )}
+                    {TabIcon && <TabIcon size={14} />}
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[780px] text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                  <th className="py-3 pr-4">Mã GD</th>
+                  <th className="py-3 px-4">Sản phẩm</th>
+                  <th className="py-3 px-4 text-center">Loại</th>
+                  <th className="py-3 px-4 text-right">Số lượng</th>
+                  <th className="py-3 px-4 text-right">Đơn giá</th>
+                  <th className="py-3 px-4">Thời gian</th>
+                  <th className="py-3 pl-4">Ghi chú</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {isLoading ? (
+                  <TableRowsSkeleton rows={6} columns={7} />
+                ) : isError ? (
+                  <tr>
+                    <td colSpan={7} className="py-16 text-center text-red-600">
+                      <AlertCircle className="mx-auto mb-2" size={28} />
+                      <p className="text-sm font-medium mb-3">
+                        Không thể tải nhật ký giao dịch.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => refetch()}
+                        className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold"
+                      >
+                        Thử lại
+                      </button>
+                    </td>
+                  </tr>
+                ) : filteredLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-16 text-center">
+                      <FileText
+                        className="mx-auto text-slate-300 mb-2"
+                        size={32}
+                      />
+                      <p className="text-sm font-medium text-slate-500">
+                        Chưa có giao dịch nào phù hợp bộ lọc.
+                      </p>
+                    </td>
+                  </tr>
+                ) : (
+                  filteredLogs.map((item, idx) => {
+                    const isIn = isImportTransaction(item);
+                    const txDateRaw = item.date || item.transactionDate;
+                    return (
+                      <tr
+                        key={item.id ?? `${item.productId}-${idx}`}
+                        onClick={() => setSelectedTransaction(item)}
+                        className="hover:bg-blue-50/40 transition-colors cursor-pointer group"
+                      >
+                        <td className="py-3.5 pr-4 font-mono text-xs font-semibold text-slate-500 group-hover:text-blue-600">
+                          #{item.id}
+                        </td>
+                        <td className="py-3.5 px-4 font-semibold text-slate-900">
+                          {item.productName || "-"}
+                        </td>
+                        <td className="py-3.5 px-4 text-center">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold ${
+                              isIn
+                                ? "bg-blue-50 text-blue-700"
+                                : "bg-orange-50 text-orange-700"
+                            }`}
+                          >
+                            {isIn ? (
+                              <ArrowDownLeft size={12} />
+                            ) : (
+                              <ArrowUpRight size={12} />
+                            )}
+                            {isIn ? "Nhập" : "Xuất"}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-bold tabular-nums text-slate-900">
+                          {Number(item.quantity || 0).toLocaleString("vi-VN")}
+                        </td>
+                        <td className="py-3.5 px-4 text-right tabular-nums text-slate-600">
+                          {Number(item.unitPrice || 0).toLocaleString("vi-VN")} đ
+                        </td>
+                        <td className="py-3.5 px-4 text-xs text-slate-500">
+                          {formatDateTime(txDateRaw)}
+                        </td>
+                        <td className="py-3.5 pl-4 text-xs text-slate-500 max-w-[220px] truncate">
+                          {item.note || "-"}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Transaction Detail Modal */}
+        <Modal
+          isOpen={Boolean(selectedTransaction)}
+          onClose={() => setSelectedTransaction(null)}
+          title="Chi tiết giao dịch kho"
+        >
+          {selectedTransaction && (
+            <div className="space-y-5">
+              <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-100">
+                <div>
+                  <p className="text-xs font-medium text-slate-400">
+                    Mã giao dịch
+                  </p>
+                  <h4 className="text-2xl font-bold text-slate-900 font-mono mt-0.5">
+                    #{selectedTransaction.id}
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {formatDateTime(
+                      selectedTransaction.date ||
+                        selectedTransaction.transactionDate
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex flex-col items-end gap-2.5">
+                  <span
+                    className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                      isImportTransaction(selectedTransaction)
+                        ? "bg-blue-50 text-blue-700"
+                        : "bg-orange-50 text-orange-700"
+                    }`}
+                  >
+                    {isImportTransaction(selectedTransaction)
+                      ? "Nhập kho"
+                      : "Xuất kho"}
+                  </span>
+
+                  <PrintActionButton
+                    ticketData={{
+                      code: selectedTransaction.id,
+                      date: formatDateOnly(
+                        selectedTransaction.date ||
+                          selectedTransaction.transactionDate
+                      ),
+                      partnerName:
+                        selectedTransaction.partnerName || "Không có",
+                      reason: selectedTransaction.note || "Hệ thống ghi nhận",
+                      items: [
+                        {
+                          sku: `SP-${selectedTransaction.productId || selectedTransaction.id}`,
+                          name: selectedTransaction.productName,
+                          quantity: selectedTransaction.quantity,
+                        },
+                      ],
+                    }}
+                    type={
+                      isImportTransaction(selectedTransaction) ? "IN" : "OUT"
+                    }
+                    className="bg-slate-100 hover:bg-blue-600 hover:text-white rounded-xl transition-colors px-3 py-2 text-xs font-semibold"
+                  />
+                </div>
+              </div>
+
+              <div className="bg-slate-50 rounded-2xl p-4 space-y-4 border border-slate-200/70">
+                <div>
+                  <p className="text-xs font-medium text-slate-500">Sản phẩm</p>
+                  <p className="text-base font-bold text-slate-900 mt-0.5">
+                    {selectedTransaction.productName || "-"}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 pt-2 border-t border-slate-200/70">
+                  <div>
+                    <p className="text-xs text-slate-500">Số lượng</p>
+                    <p className="text-base font-bold text-slate-900 tabular-nums mt-0.5">
+                      {Number(selectedTransaction.quantity || 0).toLocaleString(
+                        "vi-VN"
+                      )}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-500">Đơn giá</p>
+                    <p className="text-base font-bold text-slate-900 tabular-nums mt-0.5">
+                      {Number(selectedTransaction.unitPrice || 0).toLocaleString(
+                        "vi-VN"
+                      )}{" "}
+                      đ
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-500">Thành tiền</p>
+                    <p className="text-base font-bold text-blue-700 tabular-nums mt-0.5">
+                      {Number(
+                        selectedTransaction.totalAmount || 0
+                      ).toLocaleString("vi-VN")}{" "}
+                      đ
+                    </p>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-200/70">
+                  <p className="text-xs font-medium text-slate-500">Ghi chú</p>
+                  <p className="text-sm text-slate-700 mt-0.5">
+                    {selectedTransaction.note || "Không có ghi chú thêm."}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+        </Modal>
+      </div>
+    </PageWrapper>
+  );
 }

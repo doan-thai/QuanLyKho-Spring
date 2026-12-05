@@ -1,745 +1,996 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import React, { useMemo, useRef, useState } from "react";
 import {
-    AlertCircle,
-    ChevronLeft,
-    ChevronRight,
-    Filter,
-    ImagePlus,
-    Loader2,
-    Pencil,
-    Plus,
-    Search,
-    Trash2,
-    TrendingUp,
-    UploadCloud,
-    X
-} from 'lucide-react';
-import { toast } from 'sonner';
-import Modal from '../../components/ui/Modal';
-import ProductFilterForm from './ProductFilterForm';
-import { productService } from '../../services/productService';
-import useAuthStore from '../../lib/authStore';
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import {
+  AlertCircle,
+  Boxes,
+  ChevronLeft,
+  ChevronRight,
+  Filter,
+  Loader2,
+  PackageOpen,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  UploadCloud,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import PageWrapper from "../../components/layout/PageWrapper";
+import Modal from "../../components/ui/Modal";
+import { TableRowsSkeleton } from "../../components/ui/Skeleton";
+import ProductFilterForm from "./ProductFilterForm";
+import { productService } from "../../services/productService";
+import useAuthStore from "../../lib/authStore";
+import { extractApiErrorMessage } from "../../lib/errorUtils";
+import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 
 const defaultFilters = {
-    category: 'Tất cả',
-    categoryQuery: '',
-    status: 'Tất cả',
-    minStock: ''
+  category: "Tất cả",
+  categoryQuery: "",
+  status: "Tất cả",
+  minStock: "",
 };
 
 const normalizeText = (value) =>
-    String(value || '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .trim()
-        .toLowerCase();
+  String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
 
 const defaultForm = {
-    name: '',
-    category: '',
-    unit: '',
-    stock: 0,
-    minStock: 10,
-    imageUrl: ''
+  name: "",
+  category: "",
+  unit: "",
+  stock: 0,
+  minStock: 10,
+  imageUrl: "",
 };
 
 const PAGE_SIZE = 10;
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 
 export default function ProductList() {
-    const queryClient = useQueryClient();
-    const role = useAuthStore((state) => state.role);
-    const canManageProducts = role === 'Admin' || role === 'ThuKho';
-    const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
-    const [isProductModalOpen, setIsProductModalOpen] = useState(false);
-    const [searchName, setSearchName] = useState('');
-    const [searchProductId, setSearchProductId] = useState('');
-    const [editingProduct, setEditingProduct] = useState(null);
-    const [productForm, setProductForm] = useState(defaultForm);
-    const [activeFilters, setActiveFilters] = useState(() => ({ ...defaultFilters }));
-    const [deleteCandidate, setDeleteCandidate] = useState(null);
-    const [pendingUpdate, setPendingUpdate] = useState(null);
-    const [currentPage, setCurrentPage] = useState(1);
-    const [isUploading, setIsUploading] = useState(false);
-    const [imagePreview, setImagePreview] = useState(null);
-    const fileInputRef = useRef(null);
+  const queryClient = useQueryClient();
+  const role = useAuthStore((state) => state.role);
+  const canManageProducts = role === "Admin" || role === "ThuKho";
 
-    const { data: products = [], isLoading, isError, refetch } = useQuery({
-        queryKey: ['products'],
-        queryFn: async () => {
-            const response = await productService.getAll({ pageNumber: 1, pageSize: 100 });
-            return response?.data?.data || [];
-        },
-        onError: () => toast.error('Không thể kết nối máy chủ!')
+  const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
+  const [isProductModalOpen, setIsProductModalOpen] = useState(false);
+  const [searchName, setSearchName] = useState("");
+  const [searchProductId, setSearchProductId] = useState("");
+  const [editingProduct, setEditingProduct] = useState(null);
+  const [productForm, setProductForm] = useState(defaultForm);
+  const [activeFilters, setActiveFilters] = useState(() => ({
+    ...defaultFilters,
+  }));
+  const [deleteCandidate, setDeleteCandidate] = useState(null);
+  const [pendingUpdate, setPendingUpdate] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [isUploading, setIsUploading] = useState(false);
+  const [imagePreview, setImagePreview] = useState(null);
+  const [previewError, setPreviewError] = useState(false);
+  const [brokenImages, setBrokenImages] = useState(() => new Set());
+  const fileInputRef = useRef(null);
+  const localObjectUrlRef = useRef(null);
+
+  const debouncedSearchName = useDebouncedValue(searchName, 300);
+
+  const hasClientOnlyFilter = Boolean(
+    searchProductId.trim() ||
+      activeFilters.categoryQuery.trim() ||
+      activeFilters.status !== "Tất cả" ||
+      activeFilters.minStock !== ""
+  );
+
+  const { data: queryResult, isLoading, isFetching, isError, refetch } = useQuery({
+    queryKey: [
+      "products",
+      hasClientOnlyFilter ? "all" : currentPage,
+      debouncedSearchName.trim(),
+      activeFilters.category,
+      hasClientOnlyFilter,
+    ],
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
+      const params = {
+        pageNumber: hasClientOnlyFilter ? 1 : currentPage,
+        pageSize: hasClientOnlyFilter ? 500 : PAGE_SIZE,
+      };
+      if (debouncedSearchName.trim()) {
+        params.searchName = debouncedSearchName.trim();
+      }
+      if (activeFilters.category && activeFilters.category !== "Tất cả") {
+        params.category = activeFilters.category;
+      }
+      const response = await productService.getAll(params);
+      return (
+        response?.data || {
+          data: [],
+          totalRecords: 0,
+          pageNumber: 1,
+          pageSize: PAGE_SIZE,
+          totalPages: 1,
+        }
+      );
+    },
+  });
+
+  const rawProducts = useMemo(
+    () => (Array.isArray(queryResult?.data) ? queryResult.data : []),
+    [queryResult]
+  );
+
+  const filteredProducts = useMemo(() => {
+    if (!hasClientOnlyFilter) return rawProducts;
+
+    const lowerProductId = searchProductId.trim().toLowerCase();
+    const normalizedCategoryQuery = normalizeText(activeFilters.categoryQuery);
+    const parsedMinStock = Number.parseInt(activeFilters.minStock, 10);
+    const hasValidMinStock =
+      activeFilters.minStock !== "" && !Number.isNaN(parsedMinStock);
+
+    return rawProducts.filter((product) => {
+      const matchesProductId =
+        lowerProductId === "" ||
+        String(product.id || "").toLowerCase().includes(lowerProductId);
+
+      const normalizedProductCategory = normalizeText(product.category);
+      const matchesCategoryQuery =
+        normalizedCategoryQuery === "" ||
+        normalizedProductCategory.includes(normalizedCategoryQuery);
+
+      let matchesStatus = true;
+      if (activeFilters.status === "Hết hàng") {
+        matchesStatus = product.stock === 0;
+      } else if (activeFilters.status === "Sắp hết") {
+        matchesStatus = product.stock > 0 && product.stock < product.minStock;
+      } else if (activeFilters.status === "Còn hàng") {
+        matchesStatus = product.stock >= product.minStock;
+      }
+
+      const matchesMinStock =
+        !hasValidMinStock || Number(product.stock || 0) >= parsedMinStock;
+
+      return (
+        matchesProductId &&
+        matchesCategoryQuery &&
+        matchesStatus &&
+        matchesMinStock
+      );
     });
+  }, [rawProducts, hasClientOnlyFilter, searchProductId, activeFilters]);
 
-    const createMutation = useMutation({
-        mutationFn: (payload) => productService.create(payload),
-        onSuccess: () => {
-            toast.success('Thêm sản phẩm thành công');
-            closeProductModal();
-            queryClient.invalidateQueries({ queryKey: ['products'] });
-        },
-        onError: (error) => toast.error(error?.response?.data?.message || error?.response?.data || 'Không thể thêm sản phẩm')
+  const totalRecords = hasClientOnlyFilter
+    ? filteredProducts.length
+    : Number(queryResult?.totalRecords ?? rawProducts.length);
+  const totalPages = hasClientOnlyFilter
+    ? Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE))
+    : Math.max(1, Number(queryResult?.totalPages ?? 1));
+  const safePage = Math.min(currentPage, totalPages);
+  const pagedProducts = hasClientOnlyFilter
+    ? filteredProducts.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+    : rawProducts;
+
+  const revokeLocalObjectUrl = () => {
+    if (localObjectUrlRef.current) {
+      URL.revokeObjectURL(localObjectUrlRef.current);
+      localObjectUrlRef.current = null;
+    }
+  };
+
+  const closeProductModal = () => {
+    revokeLocalObjectUrl();
+    setIsProductModalOpen(false);
+    setEditingProduct(null);
+    setProductForm(defaultForm);
+    setPendingUpdate(null);
+    setImagePreview(null);
+    setPreviewError(false);
+  };
+
+  const createMutation = useMutation({
+    mutationFn: (payload) => productService.create(payload),
+    onSuccess: () => {
+      toast.success("Thêm sản phẩm thành công");
+      closeProductModal();
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
+    },
+    onError: (error) =>
+      toast.error(extractApiErrorMessage(error, "Không thể thêm sản phẩm")),
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: ({ id, payload }) => productService.update(id, payload),
+    onSuccess: () => {
+      toast.success("Cập nhật sản phẩm thành công");
+      closeProductModal();
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
+    },
+    onError: (error) =>
+      toast.error(extractApiErrorMessage(error, "Không thể cập nhật sản phẩm")),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id) => productService.delete(id),
+    onSuccess: () => {
+      toast.success("Đã xóa sản phẩm");
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
+    },
+    onError: (error) =>
+      toast.error(extractApiErrorMessage(error, "Không thể xóa sản phẩm")),
+  });
+
+  const openCreateModal = () => {
+    if (!canManageProducts) {
+      toast.warning("Bạn không có quyền thêm sản phẩm");
+      return;
+    }
+    revokeLocalObjectUrl();
+    setEditingProduct(null);
+    setProductForm(defaultForm);
+    setImagePreview(null);
+    setPreviewError(false);
+    setIsProductModalOpen(true);
+  };
+
+  const openEditModal = (product) => {
+    if (!canManageProducts) {
+      toast.warning("Bạn không có quyền chỉnh sửa sản phẩm");
+      return;
+    }
+    revokeLocalObjectUrl();
+    setEditingProduct(product);
+    setProductForm({
+      name: product.name || "",
+      category: product.category || "",
+      unit: product.unit || "",
+      stock: Number(product.stock || 0),
+      minStock: Number(product.minStock || 0),
+      imageUrl: product.imageUrl || "",
     });
+    setImagePreview(product.imageUrl || null);
+    setPreviewError(false);
+    setIsProductModalOpen(true);
+  };
 
-    const updateMutation = useMutation({
-        mutationFn: ({ id, payload }) => productService.update(id, payload),
-        onSuccess: () => {
-            toast.success('Cập nhật sản phẩm thành công');
-            closeProductModal();
-            queryClient.invalidateQueries({ queryKey: ['products'] });
-        },
-        onError: (error) => toast.error(error?.response?.data?.message || error?.response?.data || 'Không thể cập nhật sản phẩm')
-    });
+  const handleImageUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
 
-    const deleteMutation = useMutation({
-        mutationFn: (id) => productService.delete(id),
-        onSuccess: () => {
-            toast.success('Xóa thành công');
-            queryClient.invalidateQueries({ queryKey: ['products'] });
-        },
-        onError: (error) => toast.error(error?.response?.data?.message || error?.response?.data || 'Lỗi khi xóa sản phẩm')
-    });
+    const allowed = ["image/jpeg", "image/png", "image/webp"];
+    if (!allowed.includes(file.type)) {
+      toast.error("Chỉ hỗ trợ ảnh JPG, PNG hoặc WEBP");
+      return;
+    }
 
-    const filteredProducts = useMemo(() => {
-        if (!Array.isArray(products)) {
-            return [];
-        }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      toast.error("Kích thước ảnh không được vượt quá 5MB");
+      return;
+    }
 
-        return products.filter((product) => {
-            const lowerName = searchName.trim().toLowerCase();
-            const lowerProductId = searchProductId.trim().toLowerCase();
-            const normalizedProductCategory = normalizeText(product.category);
-            const normalizedSelectedCategory = normalizeText(activeFilters.category);
-            const normalizedCategoryQuery = normalizeText(activeFilters.categoryQuery);
+    revokeLocalObjectUrl();
+    const localUrl = URL.createObjectURL(file);
+    localObjectUrlRef.current = localUrl;
+    setPreviewError(false);
+    setImagePreview(localUrl);
 
-            const matchesName =
-                lowerName === '' ||
-                product.name?.toLowerCase().includes(lowerName);
+    try {
+      setIsUploading(true);
+      const response = await productService.uploadImage(file);
+      const uploadedUrl =
+        response?.data?.url || response?.data?.imageUrl || response?.data;
+      if (uploadedUrl) {
+        revokeLocalObjectUrl();
+        setProductForm((prev) => ({ ...prev, imageUrl: String(uploadedUrl) }));
+        setImagePreview(String(uploadedUrl));
+        setPreviewError(false);
+        toast.success("Tải ảnh lên thành công");
+      } else {
+        toast.warning("Upload hoàn tất nhưng chưa nhận được đường dẫn ảnh");
+      }
+    } catch (error) {
+      toast.error(extractApiErrorMessage(error, "Không thể tải ảnh lên"));
+      setImagePreview(productForm.imageUrl || null);
+    } finally {
+      setIsUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
 
-            const matchesProductId =
-                lowerProductId === '' ||
-                String(product.id || '').toLowerCase().includes(lowerProductId);
+  const handleSubmitProduct = (event) => {
+    event.preventDefault();
+    if (!canManageProducts) return;
 
-            const matchesCategory =
-                activeFilters.category === 'Tất cả' ||
-                normalizedProductCategory === normalizedSelectedCategory;
+    if (
+      !productForm.name.trim() ||
+      !productForm.category.trim() ||
+      !productForm.unit.trim()
+    ) {
+      toast.warning("Tên, danh mục và đơn vị tính là bắt buộc");
+      return;
+    }
 
-            const matchesCategoryQuery =
-                normalizedCategoryQuery === '' ||
-                normalizedProductCategory.includes(normalizedCategoryQuery);
-
-            let matchesStatus = true;
-            if (activeFilters.status === 'Hết hàng') {
-                matchesStatus = product.stock === 0;
-            } else if (activeFilters.status === 'Sắp hết') {
-                matchesStatus = product.stock > 0 && product.stock <= product.minStock;
-            } else if (activeFilters.status === 'Còn hàng') {
-                matchesStatus = product.stock > product.minStock;
-            }
-
-            const matchesMinStock =
-                activeFilters.minStock === '' ||
-                product.stock >= Number.parseInt(activeFilters.minStock, 10);
-
-            return (
-                matchesName &&
-                matchesProductId &&
-                matchesCategory &&
-                matchesCategoryQuery &&
-                matchesStatus &&
-                matchesMinStock
-            );
-        });
-    }, [products, searchName, searchProductId, activeFilters]);
-
-    const handleDeleteProduct = (id, name) => {
-        if (!canManageProducts) {
-            toast.warning('Bạn không có quyền xóa sản phẩm');
-            return;
-        }
-
-        setDeleteCandidate({ id, name });
+    const payload = {
+      id: editingProduct?.id || 0,
+      name: productForm.name.trim(),
+      category: productForm.category.trim(),
+      unit: productForm.unit.trim(),
+      stock: Math.max(0, Number.parseInt(String(productForm.stock), 10) || 0),
+      minStock: Math.max(
+        0,
+        Number.parseInt(String(productForm.minStock), 10) || 0
+      ),
+      imageUrl: productForm.imageUrl?.trim() || null,
     };
 
-    const openCreateModal = () => {
-        if (!canManageProducts) {
-            toast.warning('Bạn không có quyền thêm sản phẩm');
-            return;
-        }
+    if (editingProduct) {
+      setPendingUpdate({
+        id: editingProduct.id,
+        name: payload.name,
+        payload,
+      });
+      setIsProductModalOpen(false);
+      return;
+    }
 
-        setEditingProduct(null);
-        setProductForm(defaultForm);
-        setIsProductModalOpen(true);
-    };
+    createMutation.mutate(payload);
+  };
 
-    const openEditModal = (product) => {
-        if (!canManageProducts) {
-            toast.warning('Bạn không có quyền chỉnh sửa sản phẩm');
-            return;
-        }
+  const hasActiveFilters =
+    activeFilters.category !== "Tất cả" ||
+    activeFilters.categoryQuery !== "" ||
+    activeFilters.status !== "Tất cả" ||
+    activeFilters.minStock !== "";
 
-        setEditingProduct(product);
-        setProductForm({
-            name: product.name || '',
-            category: product.category || '',
-            unit: product.unit || '',
-            stock: Number(product.stock || 0),
-            minStock: Number(product.minStock || 0),
-            imageUrl: product.imageUrl || ''
-        });
-        setImagePreview(product.imageUrl || null);
-        setIsProductModalOpen(true);
-    };
+  const isSaving = createMutation.isPending || updateMutation.isPending;
+  const tableColumnCount = canManageProducts ? 5 : 4;
 
-    const closeProductModal = () => {
-        setIsProductModalOpen(false);
-        setEditingProduct(null);
-        setProductForm(defaultForm);
-        setPendingUpdate(null);
-        setImagePreview(null);
-    };
-
-    const handleImageUpload = async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-
-        // Validate file type
-        const allowed = ['image/jpeg', 'image/png', 'image/webp'];
-        if (!allowed.includes(file.type)) {
-            toast.error('Chỉ hỗ trợ file JPG, PNG, WEBP');
-            return;
-        }
-
-        // Show local preview immediately
-        const localUrl = URL.createObjectURL(file);
-        setImagePreview(localUrl);
-
-        try {
-            setIsUploading(true);
-            const response = await productService.uploadImage(file);
-            // Backend trả về URL hoặc path
-            const uploadedUrl = response?.data?.url || response?.data?.imageUrl || response?.data;
-            if (uploadedUrl) {
-                handleProductFormChange('imageUrl', String(uploadedUrl));
-                setImagePreview(String(uploadedUrl));
-                toast.success('Upload ảnh thành công');
-            } else {
-                toast.warning('Upload thành công nhưng không nhận được URL ảnh');
-            }
-        } catch {
-            toast.error('Không thể upload ảnh');
-            setImagePreview(productForm.imageUrl || null);
-        } finally {
-            setIsUploading(false);
-            if (fileInputRef.current) fileInputRef.current.value = '';
-        }
-    };
-
-    const handleProductFormChange = (field, value) => {
-        setProductForm((prev) => ({ ...prev, [field]: value }));
-    };
-
-    const handleSubmitProduct = (event) => {
-        event.preventDefault();
-
-        if (!canManageProducts) {
-            toast.warning('Bạn không có quyền thao tác sản phẩm');
-            return;
-        }
-
-        if (!productForm.name.trim() || !productForm.category.trim() || !productForm.unit.trim()) {
-            toast.warning('Tên, danh mục và đơn vị tính là bắt buộc');
-            return;
-        }
-
-        const payload = {
-            id: editingProduct?.id || 0,
-            name: productForm.name.trim(),
-            category: productForm.category.trim(),
-            unit: productForm.unit.trim(),
-            stock: Math.max(0, Number.parseInt(String(productForm.stock), 10) || 0),
-            minStock: Math.max(0, Number.parseInt(String(productForm.minStock), 10) || 0),
-            imageUrl: productForm.imageUrl?.trim() || null
-        };
-
-        if (editingProduct) {
-            setPendingUpdate({
-                id: editingProduct.id,
-                name: payload.name,
-                payload
-            });
-            setIsProductModalOpen(false);
-            return;
-        }
-
-        createMutation.mutate(payload);
-    };
-
-    const confirmDeleteProduct = () => {
-        if (!deleteCandidate) {
-            return;
-        }
-
-        deleteMutation.mutate(deleteCandidate.id);
-        setDeleteCandidate(null);
-    };
-
-    const confirmUpdateProduct = () => {
-        if (!pendingUpdate) {
-            return;
-        }
-
-        updateMutation.mutate({
-            id: pendingUpdate.id,
-            payload: pendingUpdate.payload
-        });
-        setPendingUpdate(null);
-    };
-
-    const cancelUpdateConfirmation = () => {
-        setPendingUpdate(null);
-        setIsProductModalOpen(true);
-    };
-
-    const isSaving = createMutation.isPending || updateMutation.isPending;
-    const tableColumnCount = canManageProducts ? 5 : 4;
-
-    // Phân trang
-    const totalPages = Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE));
-    const safePage = Math.min(currentPage, totalPages);
-    const pagedProducts = filteredProducts.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
-
-    return (
-        <div className="max-w-7xl mx-auto not-italic">
-            <div className="mb-10 flex flex-wrap items-start justify-between gap-4">
-                <div>
-                    <h2 className="text-4xl font-black tracking-tight text-slate-900 mb-3 uppercase">
-                        Danh sách sản phẩm
-                    </h2>
-                    <p className="text-slate-500 text-base max-w-lg font-medium">
-                        Quản lý kho hàng với dữ liệu thời gian thực từ hệ thống.
-                    </p>
-                </div>
-                {canManageProducts && (
-                    <button
-                        onClick={openCreateModal}
-                        className="inline-flex items-center gap-2 bg-[#003d9b] text-white px-5 py-3 rounded-xl text-sm font-black uppercase tracking-widest hover:bg-blue-700 transition-colors"
-                    >
-                        <Plus size={16} /> Thêm sản phẩm
-                    </button>
-                )}
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-10">
-                <div className="bg-white p-6 rounded-xl shadow-sm border-l-4 border-l-primary">
-                    <p className="text-xs font-bold text-slate-400 uppercase mb-2">Tổng sản phẩm</p>
-                    <span className="text-4xl font-black text-slate-900">{products.length}</span>
-                </div>
-            </div>
-
-            <div className="mb-8 bg-white p-3 rounded-xl shadow-sm border border-slate-200">
-                <div className="grid grid-cols-1 lg:grid-cols-[1fr_280px_auto] items-center gap-3">
-                    <div className="flex items-center gap-3 px-4 border border-slate-100 rounded-lg">
-                        <Search size={20} className="text-slate-400" />
-                        <input
-                            className="w-full bg-transparent border-none focus:ring-0 text-base py-2 font-bold outline-none"
-                            placeholder="Tìm theo tên sản phẩm..."
-                            value={searchName}
-                            onChange={(e) => setSearchName(e.target.value)}
-                        />
-                    </div>
-
-                    <div className="flex items-center gap-3 px-4 border border-slate-100 rounded-lg">
-                        <span className="text-xs font-black uppercase tracking-widest text-slate-400">ID</span>
-                        <input
-                            className="w-full bg-transparent border-none focus:ring-0 text-base py-2 font-bold outline-none"
-                            placeholder="Tìm theo ID sản phẩm"
-                            value={searchProductId}
-                            onChange={(e) => setSearchProductId(e.target.value)}
-                        />
-                    </div>
-
-                    <button
-                        onClick={() => setIsFilterModalOpen(true)}
-                        className={`px-6 py-3 font-black text-[10px] uppercase rounded-lg flex items-center justify-center gap-2 ${
-                            (
-                                activeFilters.category !== 'Tất cả' ||
-                                activeFilters.categoryQuery !== '' ||
-                                activeFilters.status !== 'Tất cả' ||
-                                activeFilters.minStock !== ''
-                            )
-                                ? 'bg-[#003d9b] text-white'
-                                : 'bg-slate-100 text-slate-500'
-                        }`}
-                    >
-                        <Filter size={16} /> Bộ lọc nâng cao
-                    </button>
-                </div>
-            </div>
-
-            <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden min-h-[400px] flex flex-col">
-                <div className="overflow-x-auto flex-1">
-                    <table className="w-full text-left border-collapse">
-                        <thead className="bg-slate-50/60">
-                            <tr>
-                                <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest">Sản phẩm</th>
-                                <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest text-center">Tồn kho</th>
-                                <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest text-right">Mức tối thiểu</th>
-                                <th className="px-8 py-5 text-[10px] font-black text-slate-500 uppercase tracking-widest text-center">Trạng thái</th>
-                                {canManageProducts && (
-                                    <th className="px-8 py-5 text-right text-[10px] font-black text-slate-500 uppercase tracking-widest">Thao tác</th>
-                                )}
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                            {isLoading && (
-                                <tr>
-                                    <td colSpan={tableColumnCount} className="py-20 text-center">
-                                        <Loader2 className="animate-spin mx-auto text-primary mb-2" size={32} />
-                                        <p className="text-xs font-black uppercase text-slate-400">Đang đồng bộ dữ liệu...</p>
-                                    </td>
-                                </tr>
-                            )}
-
-                            {isError && (
-                                <tr>
-                                    <td colSpan={tableColumnCount} className="py-20 text-center text-red-500">
-                                        <AlertCircle className="mx-auto mb-2" size={32} />
-                                        <p className="font-bold">Mất kết nối API. Vui lòng kiểm tra lại.</p>
-                                    </td>
-                                </tr>
-                            )}
-
-                            {!isLoading && !isError && filteredProducts.length === 0 && (
-                                <tr>
-                                    <td colSpan={tableColumnCount} className="py-20 text-center text-slate-400 font-bold uppercase tracking-widest text-xs">
-                                        Không có sản phẩm phù hợp bộ lọc
-                                    </td>
-                                </tr>
-                            )}
-
-                            {!isLoading && !isError && pagedProducts.map((product) => (
-                                <tr key={product.id} className="hover:bg-slate-50 transition-colors">
-                                    <td className="px-8 py-6">
-                                        <div className="flex items-center gap-4">
-                                            {/* Ảnh sản phẩm hoặc fallback chữ cái đầu */}
-                                            {product.imageUrl ? (
-                                                <img
-                                                    src={product.imageUrl}
-                                                    alt={product.name}
-                                                    onError={(e) => {
-                                                        e.currentTarget.style.display = 'none';
-                                                        e.currentTarget.nextSibling.style.display = 'flex';
-                                                    }}
-                                                    className="w-12 h-12 rounded-lg object-cover border border-slate-200"
-                                                />
-                                            ) : null}
-                                            <div
-                                                className="w-12 h-12 rounded-lg bg-slate-100 items-center justify-center font-black text-primary uppercase border border-slate-200"
-                                                style={{ display: product.imageUrl ? 'none' : 'flex' }}
-                                            >
-                                                {product.name?.charAt(0)}
-                                            </div>
-                                            <div>
-                                                <p className="font-black text-slate-900 text-base uppercase">{product.name}</p>
-                                                <p className="text-[10px] text-[#003d9b] font-black font-mono">ID: {product.id}</p>
-                                                <p className="text-[10px] text-slate-500 font-semibold uppercase">{product.category} • {product.unit}</p>
-                                            </div>
-                                        </div>
-                                    </td>
-                                    <td className="px-8 py-6 text-center text-lg font-black text-slate-700">{product.stock}</td>
-                                    <td className="px-8 py-6 text-right font-mono font-bold text-slate-600">{product.minStock}</td>
-                                    <td className="px-8 py-6 text-center">
-                                        <span className={`px-4 py-1.5 rounded-full text-[10px] font-black uppercase ${
-                                            product.stock > product.minStock
-                                                ? 'bg-emerald-50 text-emerald-600'
-                                                : product.stock > 0
-                                                    ? 'bg-orange-50 text-orange-600'
-                                                    : 'bg-red-50 text-red-600'
-                                        }`}>
-                                            {product.stock > product.minStock ? 'Còn hàng' : product.stock > 0 ? 'Sắp hết' : 'Hết hàng'}
-                                        </span>
-                                    </td>
-                                    {canManageProducts && (
-                                        <td className="px-8 py-6 text-right">
-                                            <div className="inline-flex items-center gap-2">
-                                                <button
-                                                    onClick={() => openEditModal(product)}
-                                                    className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-black uppercase"
-                                                >
-                                                    <Pencil size={14} /> Sửa
-                                                </button>
-                                                <button
-                                                    onClick={() => handleDeleteProduct(product.id, product.name)}
-                                                    className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 text-xs font-black uppercase"
-                                                >
-                                                    <Trash2 size={14} /> Xóa
-                                                </button>
-                                            </div>
-                                        </td>
-                                    )}
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-
-                <div className="p-6 border-t border-slate-100 bg-slate-50/30 flex flex-wrap items-center justify-between gap-4">
-                    <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">
-                        Hiển thị{' '}
-                        <span className="text-slate-900">{filteredProducts.length}</span>{' '}
-                        / {products.length} sản phẩm
-                        {totalPages > 1 && (
-                            <span> &mdash; Trang <span className="text-slate-900">{safePage}</span> / {totalPages}</span>
-                        )}
-                    </p>
-                    <div className="flex items-center gap-2">
-                        <button className="p-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50" onClick={() => refetch()} title="Làm mới">
-                            <TrendingUp size={18} />
-                        </button>
-                        {totalPages > 1 && (
-                            <>
-                                <button
-                                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                                    disabled={safePage === 1}
-                                    className="flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-black uppercase disabled:opacity-40 hover:bg-slate-50"
-                                >
-                                    <ChevronLeft size={15} /> Trước
-                                </button>
-                                {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
-                                    <button
-                                        key={p}
-                                        onClick={() => setCurrentPage(p)}
-                                        className={`w-8 h-8 rounded-lg text-xs font-black border ${
-                                            p === safePage
-                                                ? 'bg-[#003d9b] text-white border-[#003d9b]'
-                                                : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-50'
-                                        }`}
-                                    >
-                                        {p}
-                                    </button>
-                                ))}
-                                <button
-                                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                                    disabled={safePage === totalPages}
-                                    className="flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-black uppercase disabled:opacity-40 hover:bg-slate-50"
-                                >
-                                    Tiếp <ChevronRight size={15} />
-                                </button>
-                            </>
-                        )}
-                    </div>
-                </div>
-            </div>
-
-            <Modal isOpen={isFilterModalOpen} onClose={() => setIsFilterModalOpen(false)} title="Bộ lọc nâng cao">
-                <ProductFilterForm
-                    initialFilters={activeFilters}
-                    onApply={(filters) => {
-                        setActiveFilters({ ...defaultFilters, ...filters });
-                        setIsFilterModalOpen(false);
-                    }}
-                    onReset={() => setActiveFilters({ ...defaultFilters })}
-                    onClose={() => setIsFilterModalOpen(false)}
-                />
-            </Modal>
-
-            <Modal
-                isOpen={isProductModalOpen}
-                onClose={closeProductModal}
-                title={editingProduct ? 'Chỉnh sửa sản phẩm' : 'Thêm sản phẩm'}
+  return (
+    <PageWrapper>
+      <div className="space-y-6">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
+              Danh sách sản phẩm
+            </h2>
+            <p className="text-sm text-slate-500 mt-1">
+              Quản lý tồn kho, định mức cảnh báo và thông tin mặt hàng theo
+              thời gian thực.
+            </p>
+          </div>
+          {canManageProducts && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-sm shadow-blue-600/20 transition-colors self-start sm:self-auto"
             >
-                <form onSubmit={handleSubmitProduct} className="space-y-4">
-                    <div className="space-y-2">
-                        <label className="text-xs font-black uppercase tracking-widest text-slate-500">Tên sản phẩm</label>
-                        <input
-                            value={productForm.name}
-                            onChange={(e) => handleProductFormChange('name', e.target.value)}
-                            className="w-full h-11 px-3 border border-slate-200 rounded-lg font-semibold outline-none focus:border-blue-500"
-                            placeholder="Nhập tên sản phẩm"
-                        />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                        <div className="space-y-2">
-                            <label className="text-xs font-black uppercase tracking-widest text-slate-500">Danh mục</label>
-                            <input
-                                value={productForm.category}
-                                onChange={(e) => handleProductFormChange('category', e.target.value)}
-                                className="w-full h-11 px-3 border border-slate-200 rounded-lg font-semibold outline-none focus:border-blue-500"
-                                placeholder="Ví dụ: Điện tử"
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <label className="text-xs font-black uppercase tracking-widest text-slate-500">Đơn vị tính</label>
-                            <input
-                                value={productForm.unit}
-                                onChange={(e) => handleProductFormChange('unit', e.target.value)}
-                                className="w-full h-11 px-3 border border-slate-200 rounded-lg font-semibold outline-none focus:border-blue-500"
-                                placeholder="Ví dụ: cái"
-                            />
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                        <div className="space-y-2">
-                            <label className="text-xs font-black uppercase tracking-widest text-slate-500">Tồn kho</label>
-                            <input
-                                type="number"
-                                min="0"
-                                value={productForm.stock}
-                                onChange={(e) => handleProductFormChange('stock', e.target.value)}
-                                className="w-full h-11 px-3 border border-slate-200 rounded-lg font-semibold outline-none focus:border-blue-500"
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <label className="text-xs font-black uppercase tracking-widest text-slate-500">Mức tối thiểu</label>
-                            <input
-                                type="number"
-                                min="0"
-                                value={productForm.minStock}
-                                onChange={(e) => handleProductFormChange('minStock', e.target.value)}
-                                className="w-full h-11 px-3 border border-slate-200 rounded-lg font-semibold outline-none focus:border-blue-500"
-                            />
-                        </div>
-                    </div>
-
-                    {/* Upload ảnh */}
-                    <div className="space-y-2">
-                        <label className="text-xs font-black uppercase tracking-widest text-slate-500">Ảnh sản phẩm (không bắt buộc)</label>
-                        {/* Preview ảnh */}
-                        {imagePreview && (
-                            <div className="relative inline-block">
-                                <img
-                                    src={imagePreview}
-                                    alt="preview"
-                                    className="h-24 w-24 object-cover rounded-xl border border-slate-200"
-                                    onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                                />
-                                <button
-                                    type="button"
-                                    onClick={() => { setImagePreview(null); handleProductFormChange('imageUrl', ''); }}
-                                    className="absolute -top-2 -right-2 w-5 h-5 bg-red-500 text-white rounded-full flex items-center justify-center"
-                                >
-                                    <X size={10} />
-                                </button>
-                            </div>
-                        )}
-                        {/* Input URL + nút upload */}
-                        <div className="flex gap-2">
-                            <input
-                                value={productForm.imageUrl}
-                                onChange={(e) => {
-                                    handleProductFormChange('imageUrl', e.target.value);
-                                    setImagePreview(e.target.value || null);
-                                }}
-                                className="flex-1 h-11 px-3 border border-slate-200 rounded-lg font-semibold outline-none focus:border-blue-500 text-sm"
-                                placeholder="URL ảnh hoặc tải lên bên dưới"
-                            />
-                            <button
-                                type="button"
-                                onClick={() => fileInputRef.current?.click()}
-                                disabled={isUploading}
-                                className="flex items-center gap-1.5 px-3 h-11 rounded-lg border border-slate-200 bg-slate-50 text-slate-600 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 text-xs font-black uppercase transition-colors disabled:opacity-60"
-                            >
-                                {isUploading ? <Loader2 size={14} className="animate-spin" /> : <UploadCloud size={14} />}
-                                {isUploading ? 'Uploading...' : 'Tải ảnh'}
-                            </button>
-                        </div>
-                        <input
-                            ref={fileInputRef}
-                            type="file"
-                            accept=".jpg,.jpeg,.png,.webp"
-                            onChange={handleImageUpload}
-                            className="hidden"
-                        />
-                        <p className="text-[10px] text-slate-400 font-medium">Hỗ trợ: JPG, PNG, WEBP</p>
-                    </div>
-
-                    <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-                        <button
-                            type="button"
-                            onClick={closeProductModal}
-                            className="px-4 py-2 rounded-lg text-sm font-black uppercase text-slate-500 hover:bg-slate-100"
-                        >
-                            Hủy
-                        </button>
-                        <button
-                            type="submit"
-                            disabled={isSaving}
-                            className="px-5 py-2 rounded-lg text-sm font-black uppercase bg-[#003d9b] text-white hover:bg-blue-700 disabled:opacity-60"
-                        >
-                            {isSaving ? 'Đang lưu...' : editingProduct ? 'Lưu thay đổi' : 'Thêm mới'}
-                        </button>
-                    </div>
-                </form>
-            </Modal>
-
-            <Modal
-                isOpen={!!deleteCandidate}
-                onClose={() => setDeleteCandidate(null)}
-                title="Xác nhận xóa sản phẩm"
-            >
-                <div className="space-y-6">
-                    <div className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
-                        Hành động này sẽ xóa sản phẩm khỏi hệ thống.
-                    </div>
-                    <div>
-                        <p className="text-sm text-slate-600">Bạn có chắc chắn muốn xóa sản phẩm này?</p>
-                        <p className="mt-2 text-lg font-black text-slate-900 uppercase">{deleteCandidate?.name || '-'}</p>
-                    </div>
-                    <div className="flex justify-end gap-3 pt-2 border-t border-slate-100">
-                        <button
-                            type="button"
-                            onClick={() => setDeleteCandidate(null)}
-                            className="px-4 py-2 rounded-lg text-sm font-black uppercase text-slate-500 hover:bg-slate-100"
-                        >
-                            Hủy
-                        </button>
-                        <button
-                            type="button"
-                            onClick={confirmDeleteProduct}
-                            className="px-5 py-2 rounded-lg text-sm font-black uppercase bg-red-600 text-white hover:bg-red-700"
-                        >
-                            Xác nhận xóa
-                        </button>
-                    </div>
-                </div>
-            </Modal>
-
-            <Modal
-                isOpen={!!pendingUpdate}
-                onClose={cancelUpdateConfirmation}
-                title="Xác nhận lưu thay đổi"
-            >
-                <div className="space-y-6">
-                    <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-700">
-                        Bạn đang cập nhật thông tin sản phẩm.
-                    </div>
-                    <div>
-                        <p className="text-sm text-slate-600">Lưu thay đổi cho sản phẩm sau?</p>
-                        <p className="mt-2 text-lg font-black text-slate-900 uppercase">{pendingUpdate?.name || '-'}</p>
-                    </div>
-                    <div className="flex justify-end gap-3 pt-2 border-t border-slate-100">
-                        <button
-                            type="button"
-                            onClick={cancelUpdateConfirmation}
-                            className="px-4 py-2 rounded-lg text-sm font-black uppercase text-slate-500 hover:bg-slate-100"
-                        >
-                            Quay lại chỉnh sửa
-                        </button>
-                        <button
-                            type="button"
-                            onClick={confirmUpdateProduct}
-                            className="px-5 py-2 rounded-lg text-sm font-black uppercase bg-[#003d9b] text-white hover:bg-blue-700"
-                        >
-                            Xác nhận lưu
-                        </button>
-                    </div>
-                </div>
-            </Modal>
+              <Plus size={17} /> Thêm sản phẩm
+            </button>
+          )}
         </div>
-    );
+
+        {/* Summary Strip & Search Bar */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+          <div className="lg:col-span-3 bg-white px-5 py-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-slate-500">
+                Tổng sản phẩm khớp
+              </p>
+              <p className="text-2xl font-bold text-slate-900 tabular-nums mt-0.5">
+                {totalRecords}
+              </p>
+            </div>
+            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+              <Boxes size={20} />
+            </div>
+          </div>
+
+          <div className="lg:col-span-9 bg-white p-3 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <div className="relative flex-1">
+              <Search
+                size={16}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                type="text"
+                placeholder="Tìm theo tên sản phẩm..."
+                value={searchName}
+                onChange={(e) => {
+                  setSearchName(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="w-full h-10 pl-9 pr-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:bg-white focus:border-blue-600 transition-colors"
+              />
+            </div>
+
+            <div className="relative sm:w-44">
+              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
+                ID
+              </span>
+              <input
+                type="text"
+                placeholder="Mã SP..."
+                value={searchProductId}
+                onChange={(e) => {
+                  setSearchProductId(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="w-full h-10 pl-9 pr-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 outline-none focus:bg-white focus:border-blue-600 transition-colors"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsFilterModalOpen(true)}
+              className={`h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 border transition-colors shrink-0 ${
+                hasActiveFilters
+                  ? "bg-blue-600 text-white border-blue-600"
+                  : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+              }`}
+            >
+              <Filter size={15} />
+              Bộ lọc
+            </button>
+          </div>
+        </div>
+
+        {/* Table */}
+        <div className="relative bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          {isFetching && !isLoading && (
+            <div className="absolute top-0 inset-x-0 h-0.5 bg-blue-600/80 animate-pulse z-10" />
+          )}
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+                  <th className="px-6 py-3.5">Sản phẩm</th>
+                  <th className="px-6 py-3.5 text-center">Tồn kho</th>
+                  <th className="px-6 py-3.5 text-right">Mức tối thiểu</th>
+                  <th className="px-6 py-3.5 text-center">Trạng thái</th>
+                  {canManageProducts && (
+                    <th className="px-6 py-3.5 text-right">Thao tác</th>
+                  )}
+                </tr>
+              </thead>
+              <tbody
+                className={`divide-y divide-slate-100 text-sm transition-opacity duration-150 ${
+                  isFetching && !isLoading ? "opacity-65" : "opacity-100"
+                }`}
+              >
+                {isLoading ? (
+                  <TableRowsSkeleton rows={6} columns={tableColumnCount} />
+                ) : isError ? (
+                  <tr>
+                    <td
+                      colSpan={tableColumnCount}
+                      className="py-16 text-center text-red-600"
+                    >
+                      <AlertCircle className="mx-auto mb-2" size={28} />
+                      <p className="text-sm font-medium mb-3">
+                        Không thể kết nối đến Inventory Service.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => refetch()}
+                        className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold"
+                      >
+                        Thử lại
+                      </button>
+                    </td>
+                  </tr>
+                ) : pagedProducts.length === 0 ? (
+                  <tr>
+                    <td colSpan={tableColumnCount} className="py-16 text-center">
+                      <PackageOpen
+                        className="mx-auto text-slate-300 mb-2"
+                        size={32}
+                      />
+                      <p className="text-sm font-medium text-slate-500">
+                        Không có sản phẩm nào phù hợp điều kiện tìm kiếm.
+                      </p>
+                    </td>
+                  </tr>
+                ) : (
+                  pagedProducts.map((product) => {
+                    const showImage =
+                      Boolean(product.imageUrl) &&
+                      !brokenImages.has(product.id);
+                    const isOut = Number(product.stock) === 0;
+                    const isLow =
+                      !isOut &&
+                      Number(product.stock) < Number(product.minStock);
+
+                    return (
+                      <tr
+                        key={product.id}
+                        className="hover:bg-slate-50/80 transition-colors"
+                      >
+                        <td className="px-6 py-4">
+                          <div className="flex items-center gap-3.5">
+                            {showImage ? (
+                              <img
+                                src={product.imageUrl}
+                                alt={product.name}
+                                onError={() =>
+                                  setBrokenImages((prev) =>
+                                    new Set(prev).add(product.id)
+                                  )
+                                }
+                                className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-50"
+                              />
+                            ) : (
+                              <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-700 font-bold text-sm flex items-center justify-center border border-blue-100 shrink-0">
+                                {product.name?.charAt(0)?.toUpperCase() || "S"}
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-900 truncate">
+                                {product.name}
+                              </p>
+                              <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-500">
+                                <span className="font-mono text-blue-700 font-medium">
+                                  #{product.id}
+                                </span>
+                                <span>•</span>
+                                <span>{product.category}</span>
+                                <span>•</span>
+                                <span>{product.unit}</span>
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-6 py-4 text-center font-bold tabular-nums text-slate-900">
+                          {Number(product.stock || 0).toLocaleString("vi-VN")}
+                        </td>
+                        <td className="px-6 py-4 text-right font-mono tabular-nums text-slate-600">
+                          {Number(product.minStock || 0).toLocaleString(
+                            "vi-VN"
+                          )}
+                        </td>
+                        <td className="px-6 py-4 text-center">
+                          <span
+                            className={`inline-flex px-2.5 py-1 rounded-full text-xs font-semibold ${
+                              isOut
+                                ? "bg-red-50 text-red-700"
+                                : isLow
+                                  ? "bg-amber-50 text-amber-700"
+                                  : "bg-emerald-50 text-emerald-700"
+                            }`}
+                          >
+                            {isOut
+                              ? "Hết hàng"
+                              : isLow
+                                ? "Sắp hết"
+                                : "Đủ hàng"}
+                          </span>
+                        </td>
+                        {canManageProducts && (
+                          <td className="px-6 py-4 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(product)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 text-xs font-semibold transition-colors"
+                              >
+                                <Pencil size={13} /> Sửa
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDeleteCandidate({
+                                    id: product.id,
+                                    name: product.name,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-red-50 text-slate-700 hover:text-red-700 text-xs font-semibold transition-colors"
+                              >
+                                <Trash2 size={13} /> Xóa
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Pagination Footer */}
+          <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/50 flex flex-wrap items-center justify-between gap-4">
+            <p className="text-xs text-slate-500">
+              Hiển thị{" "}
+              <span className="font-semibold text-slate-800">
+                {pagedProducts.length}
+              </span>{" "}
+              /{" "}
+              <span className="font-semibold text-slate-800">
+                {totalRecords}
+              </span>{" "}
+              sản phẩm
+              {totalPages > 1 && (
+                <span>
+                  {" "}
+                  — Trang{" "}
+                  <span className="font-semibold text-slate-800">
+                    {safePage}
+                  </span>{" "}
+                  / {totalPages}
+                </span>
+              )}
+            </p>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => refetch()}
+                aria-label="Làm mới dữ liệu"
+                className="p-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 transition-colors"
+              >
+                <RefreshCw size={15} />
+              </button>
+
+              {totalPages > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCurrentPage((p) => Math.max(1, p - 1))
+                    }
+                    disabled={safePage === 1}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 disabled:opacity-40 hover:bg-slate-50"
+                  >
+                    <ChevronLeft size={14} /> Trước
+                  </button>
+                  {Array.from({ length: totalPages }, (_, i) => i + 1).map(
+                    (p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setCurrentPage(p)}
+                        className={`w-8 h-8 rounded-lg text-xs font-semibold border transition-colors ${
+                          p === safePage
+                            ? "bg-blue-600 text-white border-blue-600"
+                            : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        {p}
+                      </button>
+                    )
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCurrentPage((p) => Math.min(totalPages, p + 1))
+                    }
+                    disabled={safePage === totalPages}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 disabled:opacity-40 hover:bg-slate-50"
+                  >
+                    Tiếp <ChevronRight size={14} />
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Advanced Filter Modal */}
+        <Modal
+          isOpen={isFilterModalOpen}
+          onClose={() => setIsFilterModalOpen(false)}
+          title="Bộ lọc nâng cao"
+        >
+          <ProductFilterForm
+            initialFilters={activeFilters}
+            onApply={(filters) => {
+              setActiveFilters({ ...defaultFilters, ...filters });
+              setCurrentPage(1);
+              setIsFilterModalOpen(false);
+            }}
+            onReset={() => {
+              setActiveFilters({ ...defaultFilters });
+              setCurrentPage(1);
+            }}
+          />
+        </Modal>
+
+        {/* Add / Edit Product Modal */}
+        <Modal
+          isOpen={isProductModalOpen}
+          onClose={closeProductModal}
+          title={editingProduct ? "Chỉnh sửa sản phẩm" : "Thêm sản phẩm mới"}
+        >
+          <form onSubmit={handleSubmitProduct} className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-600">
+                Tên sản phẩm *
+              </label>
+              <input
+                value={productForm.name}
+                maxLength={255}
+                onChange={(e) =>
+                  setProductForm((prev) => ({ ...prev, name: e.target.value }))
+                }
+                className="w-full h-10 px-3.5 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+                placeholder="Nhập tên sản phẩm"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3.5">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-600">
+                  Danh mục *
+                </label>
+                <input
+                  value={productForm.category}
+                  maxLength={100}
+                  onChange={(e) =>
+                    setProductForm((prev) => ({
+                      ...prev,
+                      category: e.target.value,
+                    }))
+                  }
+                  className="w-full h-10 px-3.5 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+                  placeholder="Ví dụ: Điện tử"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-600">
+                  Đơn vị tính *
+                </label>
+                <input
+                  value={productForm.unit}
+                  maxLength={50}
+                  onChange={(e) =>
+                    setProductForm((prev) => ({
+                      ...prev,
+                      unit: e.target.value,
+                    }))
+                  }
+                  className="w-full h-10 px-3.5 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+                  placeholder="Ví dụ: Cái"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3.5">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-600">
+                  Tồn kho
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={productForm.stock}
+                  onChange={(e) =>
+                    setProductForm((prev) => ({
+                      ...prev,
+                      stock: e.target.value,
+                    }))
+                  }
+                  className="w-full h-10 px-3.5 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+                />
+                {editingProduct && (
+                  <p className="text-[11px] text-slate-400">
+                    Nếu SP đã có giao dịch, tồn kho sẽ được bảo vệ bởi phiếu
+                    nhập/xuất.
+                  </p>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-600">
+                  Mức tối thiểu
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={productForm.minStock}
+                  onChange={(e) =>
+                    setProductForm((prev) => ({
+                      ...prev,
+                      minStock: e.target.value,
+                    }))
+                  }
+                  className="w-full h-10 px-3.5 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-slate-600">
+                Ảnh sản phẩm (tùy chọn)
+              </label>
+
+              {imagePreview && !previewError && (
+                <div className="relative inline-block">
+                  <img
+                    src={imagePreview}
+                    alt="Xem trước ảnh sản phẩm"
+                    className="h-20 w-20 object-cover rounded-xl border border-slate-200"
+                    onError={() => setPreviewError(true)}
+                  />
+                  <button
+                    type="button"
+                    aria-label="Xóa ảnh"
+                    onClick={() => {
+                      revokeLocalObjectUrl();
+                      setImagePreview(null);
+                      setPreviewError(false);
+                      setProductForm((prev) => ({ ...prev, imageUrl: "" }));
+                    }}
+                    className="absolute -top-2 -right-2 w-5 h-5 bg-red-600 text-white rounded-full flex items-center justify-center shadow"
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <input
+                  value={productForm.imageUrl}
+                  maxLength={500}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setProductForm((prev) => ({ ...prev, imageUrl: val }));
+                    setPreviewError(false);
+                    setImagePreview(val || null);
+                  }}
+                  className="flex-1 h-10 px-3.5 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-blue-600"
+                  placeholder="Dán URL hoặc tải ảnh từ máy"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isUploading}
+                  className="inline-flex items-center gap-1.5 px-3.5 h-10 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 text-xs font-semibold transition-colors disabled:opacity-60"
+                >
+                  {isUploading ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <UploadCloud size={14} />
+                  )}
+                  {isUploading ? "Đang tải..." : "Tải ảnh"}
+                </button>
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp"
+                onChange={handleImageUpload}
+                className="hidden"
+              />
+              <p className="text-[11px] text-slate-400">
+                Định dạng hỗ trợ: JPG, PNG, WEBP (tối đa 5MB).
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2.5 pt-4 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={closeProductModal}
+                className="px-4 h-10 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={isSaving}
+                className="px-5 h-10 rounded-xl text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors disabled:opacity-60"
+              >
+                {isSaving
+                  ? "Đang lưu..."
+                  : editingProduct
+                    ? "Lưu thay đổi"
+                    : "Thêm mới"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+
+        {/* Delete Confirm Modal */}
+        <Modal
+          isOpen={Boolean(deleteCandidate)}
+          onClose={() => setDeleteCandidate(null)}
+          title="Xác nhận xóa sản phẩm"
+          maxWidth="max-w-md"
+        >
+          <div className="space-y-5">
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+              Sản phẩm sẽ bị xóa khỏi hệ thống (không thể xóa nếu đã phát sinh
+              lịch sử giao dịch).
+            </div>
+            <div>
+              <p className="text-sm text-slate-600">
+                Bạn chắc chắn muốn xóa sản phẩm này?
+              </p>
+              <p className="mt-1.5 text-base font-bold text-slate-900">
+                {deleteCandidate?.name || "-"}
+              </p>
+            </div>
+            <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setDeleteCandidate(null)}
+                className="px-4 h-10 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!deleteCandidate) return;
+                  deleteMutation.mutate(deleteCandidate.id);
+                  setDeleteCandidate(null);
+                }}
+                className="px-5 h-10 rounded-xl text-sm font-semibold bg-red-600 hover:bg-red-700 text-white"
+              >
+                Xác nhận xóa
+              </button>
+            </div>
+          </div>
+        </Modal>
+
+        {/* Update Confirm Modal */}
+        <Modal
+          isOpen={Boolean(pendingUpdate)}
+          onClose={() => {
+            setPendingUpdate(null);
+            setIsProductModalOpen(true);
+          }}
+          title="Xác nhận lưu thay đổi"
+          maxWidth="max-w-md"
+        >
+          <div className="space-y-5">
+            <div>
+              <p className="text-sm text-slate-600">
+                Xác nhận lưu cập nhật cho sản phẩm:
+              </p>
+              <p className="mt-1.5 text-base font-bold text-slate-900">
+                {pendingUpdate?.name || "-"}
+              </p>
+            </div>
+            <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingUpdate(null);
+                  setIsProductModalOpen(true);
+                }}
+                className="px-4 h-10 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Quay lại
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!pendingUpdate) return;
+                  updateMutation.mutate({
+                    id: pendingUpdate.id,
+                    payload: pendingUpdate.payload,
+                  });
+                  setPendingUpdate(null);
+                }}
+                className="px-5 h-10 rounded-xl text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white"
+              >
+                Lưu thay đổi
+              </button>
+            </div>
+          </div>
+        </Modal>
+      </div>
+    </PageWrapper>
+  );
 }

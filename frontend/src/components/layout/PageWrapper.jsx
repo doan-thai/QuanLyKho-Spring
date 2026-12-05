@@ -1,14 +1,15 @@
-import { motion } from 'framer-motion';
+import { motion as Motion } from "framer-motion";
+import { cn } from "@/lib/utils";
 
-export default function PageWrapper({ children }) {
+export default function PageWrapper({ children, className = "" }) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 15 }} // Vừa mờ vừa tụt xuống 15px
-      animate={{ opacity: 1, y: 0 }}  // Hiện rõ và lướt lên vị trí cũ
-      exit={{ opacity: 0, y: -15 }}   // Biến mất và trôi lên trên
-      transition={{ duration: 0.3 }}
+    <Motion.div
+      initial={{ opacity: 0, y: 4 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.14, ease: "easeOut" }}
+      className={cn("w-full transform-gpu", className)}
     >
       {children}
-    </motion.div>
+    </Motion.div>
   );
 }
