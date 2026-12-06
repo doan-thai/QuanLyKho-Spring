@@ -1,11 +1,12 @@
 # ĐẶC TẢ KỸ THUẬT HỆ THỐNG SYNCSTOCK (SPRING CLOUD MICROSERVICES + MYSQL)
 
 ## 1. Kiến trúc Hạ tầng & Cơ sở dữ liệu MySQL
-- **Container `mysql` (Port `3306:3306`):** Khởi chạy cùng script `scripts/init-mysql.sql` tạo sẵn 3 Databases:
+- **Container `mysql` (Port `3307:3306`, `TZ=Asia/Ho_Chi_Minh`):** Khởi chạy cùng script `scripts/init-mysql.sql` tạo sẵn 3 Databases:
   1. `auth_db` (dành riêng cho `auth-service`)
   2. `warehouse_db` (dành riêng cho `inventory-service`)
   3. `supplier_db` (dành riêng cho `supplier-service`)
 - **Container `rabbitmq` (Port `5672`, `15672`):** Hạ tầng Message Broker sẵn sàng cho các tác vụ bất đồng bộ.
+- **Đồng bộ múi giờ Việt Nam (`Asia/Ho_Chi_Minh`, UTC+7):** Áp dụng nhất quán qua biến môi trường Docker `TZ=Asia/Ho_Chi_Minh`, tham số JDBC `serverTimezone=Asia/Ho_Chi_Minh`, cấu hình `spring.jackson.time-zone: Asia/Ho_Chi_Minh` và `TimeZone.setDefault(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"))` tại tất cả 6 microservice backend.
 
 ---
 
@@ -66,28 +67,32 @@
 - **Các Bảng MySQL (Entities):**
   1. `categories`: `id` (INT PK), `name` (VARCHAR(100) NOT NULL).
   2. `products`: `id` (INT PK), `name` (VARCHAR(255) NOT NULL), `category` (VARCHAR(100) NOT NULL), `unit` (VARCHAR(50) NOT NULL), `stock` (INT NOT NULL DEFAULT 0), `min_stock` (INT NOT NULL DEFAULT 10), `image_url` (VARCHAR(500)), `version` (BIGINT `@Version`).
-  3. `import_receipts`: `id` (INT PK), `code` (VARCHAR(50)), `note` (VARCHAR(500)), `supplier_id` (INT NULL), `import_date` (DATETIME(6) NOT NULL).
-  4. `export_receipts`: `id` (INT PK), `code` (VARCHAR(50)), `reason` (VARCHAR(500)), `export_date` (DATETIME(6) NOT NULL).
-  5. `stock_transactions`: `id` (INT PK), `product_id` (INT NOT NULL), `transaction_type` (VARCHAR(20) NOT NULL: `"IMPORT"` | `"EXPORT"`), `quantity` (INT NOT NULL), `unit_price` (DECIMAL(18,2) NOT NULL DEFAULT 0), `supplier_id` (INT NULL), `transaction_date` (DATETIME(6) NOT NULL), `note` (VARCHAR(500)).
+  3. `import_receipts`: `id` (INT PK), `code` (VARCHAR(50)), `note` (VARCHAR(500)), `supplier_id` (INT NULL), `import_date` (DATETIME(6) NOT NULL), `created_by_id` (INT NULL), `created_by` (VARCHAR(50) NULL).
+  4. `export_receipts`: `id` (INT PK), `code` (VARCHAR(50)), `reason` (VARCHAR(500)), `export_date` (DATETIME(6) NOT NULL), `created_by_id` (INT NULL), `created_by` (VARCHAR(50) NULL).
+  5. `stock_transactions`: `id` (INT PK), `product_id` (INT NOT NULL), `transaction_type` (VARCHAR(20) NOT NULL: `"IMPORT"` | `"EXPORT"`), `quantity` (INT NOT NULL), `unit_price` (DECIMAL(18,2) NOT NULL DEFAULT 0), `supplier_id` (INT NULL), `transaction_date` (DATETIME(6) NOT NULL), `note` (VARCHAR(500)), `created_by_id` (INT NULL), `created_by` (VARCHAR(50) NULL).
 - **Data Seeding (`CommandLineRunner`):** Nếu bảng trống, tự động seed 3 `Categories` (`Điện tử`, `Gia dụng`, `Thực phẩm`) và 20 `Products` mẫu y hệt bản .NET.
 - **API Endpoints:**
   1. `GET /api/inventory/product?searchName=...&category=...&pageNumber=1&pageSize=10`:
      - Trả về đúng cấu trúc phân trang: `{ "totalRecords", "pageNumber", "pageSize", "totalPages", "data": [...] }`.
-  2. `GET /api/inventory/product/{id}`: Chi tiết sản phẩm.
-  3. `POST /api/inventory/product` (`Admin, ThuKho`): Thêm sản phẩm, trả `201 Created`.
-  4. `PUT /api/inventory/product/{id}` (`Admin, ThuKho`): Sửa sản phẩm, trả `204 No Content`.
-  5. `DELETE /api/inventory/product/{id}` (`Admin, ThuKho`): Xóa sản phẩm, trả `204 No Content`.
-  6. `POST /api/inventory/product/upload` (`Admin, ThuKho`, `multipart/form-data`): Lưu file ảnh (`.jpg, .jpeg, .png, .webp`, tối đa 5MB) vào thư mục `uploads/images/`, trả `{ "url": "/images/...", "message": "Upload ảnh thành công!" }`.
-  7. `GET /api/inventory/stock`: Trả danh sách `[{ "id", "name", "category", "stock", "minStock", "isLowStock": (stock < minStock) }]`.
-  8. `GET /api/inventory/history?limit=200`: Join `stock_transactions` và `products`, sắp xếp `transaction_date DESC`, trả danh sách gồm:
-     `{ "id", "productId", "productName", "quantity", "unitPrice", "totalAmount", "supplierId", "type", "transactionType", "date", "transactionDate", "note" }`.
-  9. `POST /api/inventory/import` (`Admin, ThuKho` - `@Transactional`):
-     - Nhận `{ "code", "note", "supplierId", "items": [{ "productId", "quantity", "price" }] }`.
-     - Lưu `ImportReceipt`, cộng `product.stock`, lưu `StockTransaction` (`IMPORT`), phát `ImportCompletedEvent` qua `ApplicationEventPublisher` để `ImportEventPublisher` gửi lên RabbitMQ ở pha `@TransactionalEventListener(AFTER_COMMIT)`. Trả `{ "message": "Nhập kho thành công!", "receiptId": ... }`.
-  10. `POST /api/inventory/export` (`Admin, ThuKho` - `@Transactional`):
+  2. `GET /api/inventory/product/options` (Authenticated):
+     - Trả về `{ "categories": [...], "units": [...] }`, hợp nhất danh sách gợi ý phổ biến mặc định (10 danh mục, 15 đơn vị tính) với dữ liệu distinct từ bảng `categories` và `products`, loại trùng không phân biệt hoa thường và sắp xếp tiếng Việt.
+  3. `GET /api/inventory/product/{id}`: Chi tiết sản phẩm.
+  4. `POST /api/inventory/product` (`Admin, ThuKho`): Thêm sản phẩm (tự động đồng bộ danh mục mới vào bảng `categories` nếu chưa tồn tại), trả `201 Created`.
+  5. `PUT /api/inventory/product/{id}` (`Admin, ThuKho`): Sửa sản phẩm (tự động đồng bộ danh mục mới vào bảng `categories`, bảo vệ `stock` nếu đã có giao dịch), trả `204 No Content`.
+  6. `DELETE /api/inventory/product/{id}` (`Admin, ThuKho`): Xóa sản phẩm (chặn `400` nếu đã có giao dịch), trả `204 No Content`.
+  7. `POST /api/inventory/product/upload` (`Admin, ThuKho`, `multipart/form-data`): Lưu file ảnh (`.jpg, .jpeg, .png, .webp`, tối đa 5MB) vào thư mục `uploads/images/`, trả `{ "url": "/images/...", "message": "Upload ảnh thành công!" }`.
+  8. `GET /api/inventory/stock`: Trả danh sách `[{ "id", "name", "category", "unit", "stock", "minStock", "imageUrl", "isLowStock": (stock < minStock) }]`.
+  9. `GET /api/inventory/history?limit=200` (clamp `1..5000`): Join `stock_transactions` và `products`, sắp xếp `transaction_date DESC`, trả danh sách gồm:
+     `{ "id", "productId", "productName", "unit", "quantity", "unitPrice", "totalAmount", "supplierId", "type", "transactionType", "date", "transactionDate", "note", "createdById", "createdBy" }`.
+  10. `POST /api/inventory/import` (`Admin, ThuKho` - `@Transactional`):
+      - Nhận `{ "code", "note", "supplierId", "items": [{ "productId", "quantity", "price" }] }`.
+      - Trích xuất người lập (`createdById`, `createdBy`) trực tiếp từ `SecurityContextHolder` (`UserPrincipal`, fallback `authentication.getName()` rồi `"system"`), dùng `LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"))`.
+      - Lưu `ImportReceipt`, cộng `product.stock`, lưu `StockTransaction` (`IMPORT`), phát `ImportCompletedEvent` qua `ApplicationEventPublisher` để `ImportEventPublisher` gửi lên RabbitMQ ở pha `@TransactionalEventListener(AFTER_COMMIT)`. Trả `{ "message": "Nhập kho thành công!", "receiptId", "code", "createdById", "createdBy" }`.
+  11. `POST /api/inventory/export` (`Admin, ThuKho` - `@Transactional`):
       - Nhận `{ "code", "note", "reason", "items": [{ "productId", "quantity", "price" }] }`.
+      - Trích xuất người lập (`createdById`, `createdBy`) trực tiếp từ `SecurityContextHolder`, dùng `LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"))`.
       - Kiểm tra nếu `product.stock < item.quantity` -> Ném lỗi `400 Bad Request` kèm thông báo `"Không đủ hàng: '<Tên SP>'. Tồn: <stock>, Yêu cầu: <quantity>."` và Rollback.
-      - Trừ `product.stock`, lưu `StockTransaction` (`EXPORT`). Trả `{ "message": "Xuất kho thành công!", "receiptId": ... }`.
+      - Trừ `product.stock`, lưu `StockTransaction` (`EXPORT`). Trả `{ "message": "Xuất kho thành công!", "receiptId", "code", "createdById", "createdBy" }`.
 
 ---
 
@@ -109,7 +114,7 @@
 
 ### 2.6. Service 5: `report-service` (Port `5004` - Stateless / Gọi `inventory-service`)
 - **Quyền truy cập:** `@PreAuthorize("hasAnyAuthority('Admin', 'KeToan')")`.
-- **Giao tiếp:** Dùng `RestClient` gọi `inventory-service` (`/api/inventory/stock` và `/api/inventory/history`) có đính kèm Bearer Token của request gốc.
+- **Giao tiếp:** Dùng `RestClient` gọi `inventory-service` (`/api/inventory/stock` và `/api/inventory/history`) có đính kèm Bearer Token của request gốc (`TransactionReportItemDto` mang theo đầy đủ `unit`, `createdById`, `createdBy`).
 - **API Endpoints:**
   1. `GET /api/report/stock`: Tổng hợp số lượng sản phẩm, tổng tồn kho, số sản phẩm sắp hết hàng (`isLowStock`).
   2. `GET /api/report/transactions?from=...&to=...&type=...&limit=200`: Lọc lịch sử giao dịch theo ngày và loại.

@@ -38,13 +38,13 @@ graph TD
 | :--- | :---: | :---: | :--- | :--- |
 | **`api-gateway`** | `5000` | `8080` | *Không* | Điểm vào duy nhất (Single Entrypoint), định tuyến API, xử lý CORS tập trung |
 | **`auth-service`** | `5001` | `8080` | `auth_db` | Đăng ký, đăng nhập JWT, phân quyền (`Admin`, `ThuKho`, `KeToan`), quản lý User |
-| **`inventory-service`** | `5002` | `8080` | `warehouse_db` | Quản lý danh mục, sản phẩm, upload ảnh, nhập/xuất kho (Optimistic Locking `@Version`, phát RabbitMQ event sau commit) |
+| **`inventory-service`** | `5002` | `8080` | `warehouse_db` | Quản lý danh mục, sản phẩm, gợi ý options, upload ảnh, nhập/xuất kho (`@Version`, audit người lập `createdBy`/`createdById`, phát RabbitMQ event sau commit) |
 | **`supplier-service`** | `5003` | `8080` | `supplier_db` | Quản lý nhà cung cấp, tiêu thụ sự kiện RabbitMQ idempotent (`processed_events` + DLQ), tính điểm uy tín |
 | **`report-service`** | `5004` | `8080` | *Stateless* | Tổng hợp tồn kho, doanh thu xuất/nhập kho, xuất file Excel (`.xlsx`) & CSV (UTF-8 BOM) |
 | **`ai-service`** | `5005` | `8080` | *Stateless* | Trợ lý ảo AI phân tích kho hàng thời gian thực qua Groq LLM (`llama-3.1-8b-instant`) |
 | **`mysql`** | `3307` ⚠️ | `3306` | Multi-DB | MySQL 8.0 tự động khởi tạo 3 cơ sở dữ liệu độc lập. **Host port `3307`** (tránh xung đột với MySQL cục bộ đang chạy trên `3306`) |
 | **`rabbitmq`** | `5672`, `15672` | `5672`, `15672` | *Message Broker* | RabbitMQ 3 Management sẵn sàng cho xử lý bất đồng bộ |
-| **`frontend`** | `5173` | - | - | Ứng dụng React + TailwindCSS + Vite |
+| **`frontend`** | `5173` | - | - | Ứng dụng React + TailwindCSS + Vite (`CreatableCombobox`, nhập tiền `CurrencyInput`, in phiếu A4 đọc số tiền tiếng Việt) |
 
 ---
 
@@ -138,7 +138,7 @@ Bạn có thể tận dụng Docker Compose để chỉ chạy hạ tầng datab
 ```bash
 docker compose up -d mysql rabbitmq
 ```
-> **⚠️ Lưu ý cổng MySQL:** `docker-compose.yml` ánh xạ cổng `3307:3306` — tức là MySQL bên trong container lắng nghe trên `3306`, nhưng từ máy host bạn phải kết nối qua cổng **`3307`** (ví dụ: `jdbc:mysql://localhost:3307/auth_db?...`). Cách này tránh xung đột với MySQL cục bộ đang chạy trên `3306`. Ngược lại, các microservices **bên trong Docker network** (`syncstock-network`) vẫn dùng cổng `3306` nội bộ như bình thường.
+> **⚠️ Lưu ý cổng MySQL & Múi giờ:** `docker-compose.yml` ánh xạ cổng `3307:3306` — tức là MySQL bên trong container lắng nghe trên `3306`, nhưng từ máy host bạn phải kết nối qua cổng **`3307`** (ví dụ: `jdbc:mysql://localhost:3307/auth_db?...`). Cách này tránh xung đột với MySQL cục bộ đang chạy trên `3306`. Ngược lại, các microservices **bên trong Docker network** (`syncstock-network`) vẫn dùng cổng `3306` nội bộ như bình thường. Toàn bộ hệ thống (MySQL, 6 backend services và format ngày giờ Frontend) đã được đồng bộ múi giờ Việt Nam **`Asia/Ho_Chi_Minh`** (UTC+7).
 >
 > *(Hoặc sử dụng MySQL cục bộ đã cài trên máy tại cổng `3306` với user `root` / pass `root`, sau đó chạy script `scripts/init-mysql.sql` vào MySQL — khi đó `application.yml` mặc định kết nối đúng cổng `3306`).*
 
