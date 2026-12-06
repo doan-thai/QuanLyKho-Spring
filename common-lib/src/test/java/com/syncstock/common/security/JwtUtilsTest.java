@@ -1,5 +1,7 @@
 package com.syncstock.common.security;
 
+import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.Jwts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -75,5 +77,47 @@ class JwtUtilsTest {
         String exactly32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ123456";
         assertDoesNotThrow(() ->
                 new JwtUtils(exactly32, SecurityConstants.DEFAULT_ISSUER, SecurityConstants.DEFAULT_AUDIENCE, 3600000L));
+    }
+
+    @Test
+    @DisplayName("validateToken & getClaims: sai issuer -> phải bị reject")
+    void validateToken_WrongIssuer_ShouldReject() {
+        JwtUtils wrongIssuerJwtUtils = new JwtUtils(
+                VALID_SECRET,
+                "Wrong.Issuer",
+                SecurityConstants.DEFAULT_AUDIENCE,
+                3600000L
+        );
+        String token = wrongIssuerJwtUtils.generateToken(1, "admin", "Admin");
+
+        assertFalse(jwtUtils.validateToken(token));
+        assertThrows(JwtException.class, () -> jwtUtils.getClaims(token));
+    }
+
+    @Test
+    @DisplayName("validateToken & getClaims: sai audience -> phải bị reject")
+    void validateToken_WrongAudience_ShouldReject() {
+        JwtUtils wrongAudienceJwtUtils = new JwtUtils(
+                VALID_SECRET,
+                SecurityConstants.DEFAULT_ISSUER,
+                "Wrong.Audience",
+                3600000L
+        );
+        String token = wrongAudienceJwtUtils.generateToken(1, "admin", "Admin");
+
+        assertFalse(jwtUtils.validateToken(token));
+        assertThrows(JwtException.class, () -> jwtUtils.getClaims(token));
+    }
+
+    @Test
+    @DisplayName("validateToken & getClaims: thiếu issuer và audience -> phải bị reject")
+    void validateToken_MissingIssuerAndAudience_ShouldReject() {
+        String token = Jwts.builder()
+                .subject("admin")
+                .signWith(jwtUtils.getSigningKey())
+                .compact();
+
+        assertFalse(jwtUtils.validateToken(token));
+        assertThrows(JwtException.class, () -> jwtUtils.getClaims(token));
     }
 }
