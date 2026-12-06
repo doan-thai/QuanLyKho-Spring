@@ -12,11 +12,11 @@
 ## 2. Đặc tả Chi tiết Từng Microservice
 
 ### 2.1. Module `common-lib` (Thư viện dùng chung nội bộ)
-- Chứa `JwtTokenProvider` và `OncePerRequestFilter` (`JwtAuthenticationFilter`):
+- Chứa `JwtUtils` và `OncePerRequestFilter` (`JwtAuthenticationFilter`):
   - Trích xuất JWT từ Header `Authorization` hoặc Cookie `access_token`.
-  - Xác thực chữ ký HMAC-SHA256, `issuer`, `audience`, `expiration`.
+  - Xác thực chữ ký HMAC-SHA256, `requireIssuer(issuer)`, `requireAudience(audience)`, `expiration` (bắt buộc `JWT_SECRET >= 32` bytes, không fallback).
   - Đọc claim `userId`, `username`, `role` và nạp vào `SecurityContextHolder` với `SimpleGrantedAuthority(role)`.
-- Chứa `GlobalExceptionHandler` (`@RestControllerAdvice`) chuẩn hóa phản hồi lỗi `400`, `401`, `403`, `404`, `500`.
+- Chứa `GlobalExceptionHandler` (`@RestControllerAdvice`) chuẩn hóa phản hồi lỗi `400`, `401`, `403`, `404`, `409` (`OptimisticLockingFailureException`), `500`.
 
 ---
 
@@ -41,15 +41,15 @@
   - `role`: VARCHAR(20) NOT NULL DEFAULT `'ThuKho'` (Validate: `^(Admin|ThuKho|KeToan)$`)
   - `is_active`: BOOLEAN NOT NULL DEFAULT `true`
 - **API Endpoints:**
-  1. `POST /api/auth/register` (Public):
+  1. `POST /api/auth/register` (Public - `@Transactional(isolation = SERIALIZABLE)` + `PESSIMISTIC_WRITE`):
      - Kiểm tra trùng `username`.
-     - Nếu bảng `users` chưa có bất kỳ `Admin` nào -> Bắt buộc tài khoản đầu tiên đăng ký phải có `role = "Admin"`.
+     - Khóa truy vấn kiểm tra `Admin` (`findByRoleForUpdate`) để chặn race condition tạo nhiều Admin đầu tiên; nếu bảng `users` chưa có bất kỳ `Admin` nào -> Bắt buộc tài khoản đầu tiên đăng ký phải có `role = "Admin"`.
      - Nếu đã có `Admin` -> Chỉ cho phép đăng ký `role = "ThuKho"`.
-     - Mã hóa password bằng `BCryptPasswordEncoder`.
+     - Mã hóa password bằng `BCryptPasswordEncoder` và `saveAndFlush`.
      - Trả về `200 OK`: `{ "message": "Đăng ký thành công", "user": { "id", "username", "role", "isActive" } }`.
-  2. `POST /api/auth/login` (Public):
+  2. `POST /api/auth/login` (Public - Stateless):
      - Nếu `!user.isActive` -> Trả `401 { "message": "Tài khoản đã bị khóa." }`.
-     - Nếu sai mật khẩu -> Tăng `FailedLoginCount` trong `HttpSession`, trả `401 { "message": "Sai username hoặc password", "failedLoginCountInSession": failed }`.
+     - Nếu sai mật khẩu -> Tăng bộ đếm trong **Caffeine Cache** (`expireAfterWrite(15m)`, `maximumSize(10_000)`), trả `401 { "message": "Sai username hoặc password", "failedLoginCountInSession": failed }`.
      - Nếu đúng -> Reset `FailedLoginCount = 0`, sinh JWT (chứa claims: `sub`, `unique_name`, `userId`, `username`, `role`), set HttpOnly Cookie `access_token` (maxAge = 60 phút) và trả `200 OK`:
        `{ "token", "username", "role", "failedLoginCountInSession": 0 }`.
   3. `GET /api/auth/admin` (Authority: `Admin`), `GET /api/auth/warehouse` (`Admin, ThuKho`), `GET /api/auth/report` (`Admin, KeToan`): Các API probe kiểm tra quyền.
@@ -83,7 +83,7 @@
      `{ "id", "productId", "productName", "quantity", "unitPrice", "totalAmount", "supplierId", "type", "transactionType", "date", "transactionDate", "note" }`.
   9. `POST /api/inventory/import` (`Admin, ThuKho` - `@Transactional`):
      - Nhận `{ "code", "note", "supplierId", "items": [{ "productId", "quantity", "price" }] }`.
-     - Lưu `ImportReceipt`, cộng `product.stock`, lưu `StockTransaction` (`IMPORT`). Trả `{ "message": "Nhập kho thành công!", "receiptId": ... }`.
+     - Lưu `ImportReceipt`, cộng `product.stock`, lưu `StockTransaction` (`IMPORT`), phát `ImportCompletedEvent` qua `ApplicationEventPublisher` để `ImportEventPublisher` gửi lên RabbitMQ ở pha `@TransactionalEventListener(AFTER_COMMIT)`. Trả `{ "message": "Nhập kho thành công!", "receiptId": ... }`.
   10. `POST /api/inventory/export` (`Admin, ThuKho` - `@Transactional`):
       - Nhận `{ "code", "note", "reason", "items": [{ "productId", "quantity", "price" }] }`.
       - Kiểm tra nếu `product.stock < item.quantity` -> Ném lỗi `400 Bad Request` kèm thông báo `"Không đủ hàng: '<Tên SP>'. Tồn: <stock>, Yêu cầu: <quantity>."` và Rollback.
@@ -94,6 +94,8 @@
 ### 2.5. Service 4: `supplier-service` (Port `5003` - Database: `supplier_db`)
 - **Bảng `suppliers` (Entity `SupplierInfo`):**
   - `id` (INT PK), `name` (VARCHAR(200) NOT NULL, Indexed), `contact_person` (VARCHAR(50)), `phone` (VARCHAR(20) - Regex `^(0\d{9}|\+84\d{9})$`), `email` (VARCHAR(150)), `address` (VARCHAR(300)), `is_active` (BOOLEAN DEFAULT true), `created_at` (DATETIME(6)), `total_transactions` (INT DEFAULT 0), `total_import_value` (DECIMAL(18,2) DEFAULT 0), `reliability_score` (DECIMAL(18,2) DEFAULT 0), `last_transaction_at` (DATETIME(6) NULL).
+- **Bảng `processed_events` (Entity `ProcessedEvent`):**
+  - `receipt_id` (INT PK, UNIQUE NOT NULL), `processed_at` (DATETIME(6) NOT NULL) — đảm bảo idempotency cho `ImportEventConsumer` (queue `syncstock.supplier.import.queue`, DLX `syncstock.inventory.dlx` -> DLQ `syncstock.supplier.import.dlq`, retry 3 lần, `default-requeue-rejected: false`).
 - **Seed Data:** Seed sẵn 2 nhà cung cấp mẫu (`Công ty ABC` - Hà Nội, `Công ty XYZ` - TP HCM).
 - **API Endpoints:**
   - `GET /api/supplier?search=...`: Tìm kiếm và sắp xếp theo `name`.
@@ -101,7 +103,7 @@
   - `POST /api/supplier` (`Admin, ThuKho`): Kiểm tra trùng tên, lưu mới, trả `201 Created`.
   - `PUT /api/supplier/{id}` (`Admin, ThuKho`): Cập nhật, trả `200 OK` kèm object supplier.
   - `DELETE /api/supplier/{id}` (`Admin, ThuKho`): Xóa, trả `204 No Content`.
-  - `GET /api/supplier/analytics?limit=2000` (`Admin, ThuKho, KeToan`): Dùng `RestClient` gọi sang `inventory-service` (`GET /api/inventory/history?limit=...` kèm Bearer Token hiện tại) để tính toán `totalTransactions`, `totalImportValue`, `reliabilityScore` và cập nhật vào DB.
+  - `GET /api/supplier/analytics?limit=2000` (`Admin, ThuKho, KeToan`): Dùng `RestClient` gọi sang `inventory-service` **ngoài `@Transactional`** (`GET /api/inventory/history?limit=...` kèm Bearer Token hiện tại), sau đó ủy quyền `SupplierAnalyticsUpdater` (`@Transactional`) tính toán `totalTransactions`, `totalImportValue`, `reliabilityScore` và lưu DB.
 
 ---
 

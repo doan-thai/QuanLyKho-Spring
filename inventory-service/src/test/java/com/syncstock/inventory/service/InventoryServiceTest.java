@@ -10,6 +10,7 @@ import com.syncstock.inventory.entity.ExportReceipt;
 import com.syncstock.inventory.entity.ImportReceipt;
 import com.syncstock.inventory.entity.Product;
 import com.syncstock.inventory.entity.StockTransaction;
+import com.syncstock.inventory.event.ImportCompletedEvent;
 import com.syncstock.inventory.repository.ExportReceiptRepository;
 import com.syncstock.inventory.repository.ImportReceiptRepository;
 import com.syncstock.inventory.repository.ProductRepository;
@@ -18,22 +19,25 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -52,7 +56,7 @@ class InventoryServiceTest {
     private StockTransactionRepository stockTransactionRepository;
 
     @Mock
-    private RabbitTemplate rabbitTemplate;
+    private ApplicationEventPublisher applicationEventPublisher;
 
     @InjectMocks
     private InventoryService inventoryService;
@@ -237,7 +241,7 @@ class InventoryServiceTest {
     }
 
     @Test
-    @DisplayName("importStock: Có supplierId -> Phải publish ImportCompletedEvent lên RabbitMQ")
+    @DisplayName("importStock: Có supplierId -> Phải phát ImportCompletedEvent qua ApplicationEventPublisher")
     void importStock_WithSupplierId_ShouldPublishEvent() {
         ImportRequest request = ImportRequest.builder()
                 .code("PN-20261025-999")
@@ -247,7 +251,7 @@ class InventoryServiceTest {
                         StockItemRequest.builder()
                                 .productId(1)
                                 .quantity(5)
-                                .price(java.math.BigDecimal.valueOf(10_000_000))
+                                .price(BigDecimal.valueOf(10_000_000))
                                 .build()
                 ))
                 .build();
@@ -257,16 +261,17 @@ class InventoryServiceTest {
             r.setId(999);
             return r;
         });
-        when(productRepository.findById(1)).thenReturn(java.util.Optional.of(normalProduct));
+        when(productRepository.findById(1)).thenReturn(Optional.of(normalProduct));
 
         inventoryService.importStock(request);
 
-        // Phải gọi RabbitTemplate.convertAndSend đúng 1 lần với routing key đúng
-        verify(rabbitTemplate).convertAndSend(
-                eq(com.syncstock.inventory.config.RabbitMQConfig.EXCHANGE_NAME),
-                eq(com.syncstock.inventory.config.RabbitMQConfig.IMPORT_ROUTING_KEY),
-                any(com.syncstock.inventory.event.ImportCompletedEvent.class)
-        );
+        ArgumentCaptor<ImportCompletedEvent> eventCaptor = ArgumentCaptor.forClass(ImportCompletedEvent.class);
+        verify(applicationEventPublisher).publishEvent(eventCaptor.capture());
+
+        ImportCompletedEvent published = eventCaptor.getValue();
+        assertEquals(999, published.getReceiptId());
+        assertEquals(1, published.getSupplierId());
+        assertEquals(0, BigDecimal.valueOf(50_000_000).compareTo(published.getTotalImportAmount()));
     }
 
     @Test
@@ -279,7 +284,7 @@ class InventoryServiceTest {
                         StockItemRequest.builder()
                                 .productId(1)
                                 .quantity(3)
-                                .price(java.math.BigDecimal.valueOf(5_000_000))
+                                .price(BigDecimal.valueOf(5_000_000))
                                 .build()
                 ))
                 .build();
@@ -289,54 +294,20 @@ class InventoryServiceTest {
             r.setId(888);
             return r;
         });
-        when(productRepository.findById(1)).thenReturn(java.util.Optional.of(normalProduct));
+        when(productRepository.findById(1)).thenReturn(Optional.of(normalProduct));
 
         inventoryService.importStock(request);
 
-        // Không được gọi RabbitTemplate khi không có supplierId
-        verify(rabbitTemplate, never()).convertAndSend(
-                any(String.class), any(String.class), any(Object.class));
+        verify(applicationEventPublisher, never()).publishEvent(any());
     }
 
     @Test
-    @DisplayName("importStock: RabbitMQ lỗi (exception) -> Giao dịch nhập kho VẪNTHANH CÔNG, không rollback")
-    void importStock_RabbitMQFails_ShouldNotRollbackTransaction() {
-        ImportRequest request = ImportRequest.builder()
-                .code("PN-20261025-777")
-                .note("Test RabbitMQ down")
-                .supplierId(1)
-                .items(List.of(
-                        StockItemRequest.builder()
-                                .productId(1)
-                                .quantity(7)
-                                .price(java.math.BigDecimal.valueOf(8_000_000))
-                                .build()
-                ))
-                .build();
-
-        when(importReceiptRepository.save(any(ImportReceipt.class))).thenAnswer(invocation -> {
-            ImportReceipt r = invocation.getArgument(0);
-            r.setId(777);
-            return r;
-        });
-        when(productRepository.findById(1)).thenReturn(java.util.Optional.of(normalProduct));
-
-        // Giả lập RabbitMQ ném exception khi publish
-        doThrow(new org.springframework.amqp.AmqpConnectException(new java.net.ConnectException("RabbitMQ unavailable")))
-                .when(rabbitTemplate).convertAndSend(
-                        any(String.class), any(String.class), any(Object.class));
-
-        // Giao dịch chính phải THÀNH CÔNG dù RabbitMQ lỗi (nhờ try-catch bọc)
-        ReceiptResponse response = assertDoesNotThrow(() -> inventoryService.importStock(request));
-
-        assertNotNull(response);
-        assertEquals("Nhập kho thành công!", response.getMessage());
-        assertEquals(777, response.getReceiptId());
-        // Tồn kho phải được tăng: 50 + 7 = 57
-        assertEquals(57, normalProduct.getStock());
-
-        // Vẫn phải lưu product và transaction vào DB
-        verify(productRepository).save(normalProduct);
-        verify(stockTransactionRepository).save(any(StockTransaction.class));
+    @DisplayName("C-06: InventoryService không giữ dependency RabbitTemplate (publish tách sang AFTER_COMMIT listener)")
+    void inventoryService_ShouldNotDependOnRabbitTemplateDirectly() {
+        boolean hasRabbitTemplateField = Arrays.stream(InventoryService.class.getDeclaredFields())
+                .map(Field::getType)
+                .anyMatch(RabbitTemplate.class::equals);
+        assertFalse(hasRabbitTemplateField,
+                "InventoryService must publish via ApplicationEventPublisher rather than calling RabbitTemplate inside @Transactional");
     }
 }

@@ -1,7 +1,9 @@
 package com.syncstock.supplier.messaging;
 
+import com.syncstock.supplier.entity.ProcessedEvent;
 import com.syncstock.supplier.entity.SupplierInfo;
 import com.syncstock.supplier.event.ImportCompletedEvent;
+import com.syncstock.supplier.repository.ProcessedEventRepository;
 import com.syncstock.supplier.repository.SupplierRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -25,6 +27,9 @@ class ImportEventConsumerTest {
 
     @Mock
     private SupplierRepository supplierRepository;
+
+    @Mock
+    private ProcessedEventRepository processedEventRepository;
 
     @InjectMocks
     private ImportEventConsumer consumer;
@@ -56,6 +61,7 @@ class ImportEventConsumerTest {
                 .importDate(LocalDateTime.now().minusDays(5))
                 .build();
 
+        when(processedEventRepository.existsByReceiptId(100)).thenReturn(false);
         when(supplierRepository.findById(1)).thenReturn(Optional.of(supplier));
         when(supplierRepository.save(any(SupplierInfo.class))).thenAnswer(i -> i.getArgument(0));
 
@@ -63,6 +69,7 @@ class ImportEventConsumerTest {
 
         ArgumentCaptor<SupplierInfo> captor = ArgumentCaptor.forClass(SupplierInfo.class);
         verify(supplierRepository).save(captor.capture());
+        verify(processedEventRepository).saveAndFlush(argThat(pe -> Integer.valueOf(100).equals(pe.getReceiptId())));
 
         SupplierInfo saved = captor.getValue();
         assertEquals(3, saved.getTotalTransactions());   // 2 + 1
@@ -82,11 +89,13 @@ class ImportEventConsumerTest {
                 .importDate(LocalDateTime.now())
                 .build();
 
+        when(processedEventRepository.existsByReceiptId(101)).thenReturn(false);
         when(supplierRepository.findById(999)).thenReturn(Optional.empty());
 
         consumer.handleImportCompleted(event);
 
         verify(supplierRepository, never()).save(any());
+        verify(processedEventRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -118,6 +127,7 @@ class ImportEventConsumerTest {
                 .importDate(LocalDateTime.now().minusDays(5))      // recencyScore = 20
                 .build();
 
+        when(processedEventRepository.existsByReceiptId(103)).thenReturn(false);
         when(supplierRepository.findById(1)).thenReturn(Optional.of(supplier));
         when(supplierRepository.save(any(SupplierInfo.class))).thenAnswer(i -> i.getArgument(0));
 
@@ -125,9 +135,52 @@ class ImportEventConsumerTest {
 
         ArgumentCaptor<SupplierInfo> captor = ArgumentCaptor.forClass(SupplierInfo.class);
         verify(supplierRepository).save(captor.capture());
+        verify(processedEventRepository).saveAndFlush(any(ProcessedEvent.class));
 
         // count=1 -> activity=2, value=200M->30, recency<=30->20 => score=(2+30+20)*0.5=26.0
         BigDecimal score = captor.getValue().getReliabilityScore();
         assertEquals(new BigDecimal("26.00"), score);
+    }
+
+    @Test
+    @DisplayName("H-08: receiptId đã tồn tại trong processed_events -> bỏ qua không cộng dồn")
+    void handleImportCompleted_DuplicateReceiptId_ShouldSkipUpdate() {
+        ImportCompletedEvent event = ImportCompletedEvent.builder()
+                .receiptId(100)
+                .supplierId(1)
+                .totalImportAmount(new BigDecimal("50000000"))
+                .importDate(LocalDateTime.now())
+                .build();
+
+        when(processedEventRepository.existsByReceiptId(100)).thenReturn(true);
+
+        consumer.handleImportCompleted(event);
+
+        verify(supplierRepository, never()).findById(any());
+        verify(supplierRepository, never()).save(any());
+        verify(processedEventRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    @DisplayName("H-08: Cùng 1 event giao 2 lần -> chỉ cập nhật nhà cung cấp đúng 1 lần")
+    void handleImportCompleted_SameEventDeliveredTwice_ShouldOnlyUpdateOnce() {
+        ImportCompletedEvent event = ImportCompletedEvent.builder()
+                .receiptId(200)
+                .supplierId(1)
+                .totalImportAmount(new BigDecimal("50000000"))
+                .importDate(LocalDateTime.now().minusDays(2))
+                .build();
+
+        when(processedEventRepository.existsByReceiptId(200)).thenReturn(false, true);
+        when(supplierRepository.findById(1)).thenReturn(Optional.of(supplier));
+        when(supplierRepository.save(any(SupplierInfo.class))).thenAnswer(i -> i.getArgument(0));
+
+        consumer.handleImportCompleted(event);
+        consumer.handleImportCompleted(event);
+
+        assertEquals(3, supplier.getTotalTransactions());
+        assertEquals(new BigDecimal("100000000"), supplier.getTotalImportValue());
+        verify(supplierRepository, times(1)).save(any(SupplierInfo.class));
+        verify(processedEventRepository, times(1)).saveAndFlush(any(ProcessedEvent.class));
     }
 }

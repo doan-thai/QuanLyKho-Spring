@@ -38,8 +38,8 @@ graph TD
 | :--- | :---: | :---: | :--- | :--- |
 | **`api-gateway`** | `5000` | `8080` | *Không* | Điểm vào duy nhất (Single Entrypoint), định tuyến API, xử lý CORS tập trung |
 | **`auth-service`** | `5001` | `8080` | `auth_db` | Đăng ký, đăng nhập JWT, phân quyền (`Admin`, `ThuKho`, `KeToan`), quản lý User |
-| **`inventory-service`** | `5002` | `8080` | `warehouse_db` | Quản lý danh mục, sản phẩm, upload ảnh, nhập/xuất kho (Optimistic Locking `@Version`) |
-| **`supplier-service`** | `5003` | `8080` | `supplier_db` | Quản lý nhà cung cấp, tính toán điểm uy tín (Analytics Reliability Score) |
+| **`inventory-service`** | `5002` | `8080` | `warehouse_db` | Quản lý danh mục, sản phẩm, upload ảnh, nhập/xuất kho (Optimistic Locking `@Version`, phát RabbitMQ event sau commit) |
+| **`supplier-service`** | `5003` | `8080` | `supplier_db` | Quản lý nhà cung cấp, tiêu thụ sự kiện RabbitMQ idempotent (`processed_events` + DLQ), tính điểm uy tín |
 | **`report-service`** | `5004` | `8080` | *Stateless* | Tổng hợp tồn kho, doanh thu xuất/nhập kho, xuất file Excel (`.xlsx`) & CSV (UTF-8 BOM) |
 | **`ai-service`** | `5005` | `8080` | *Stateless* | Trợ lý ảo AI phân tích kho hàng thời gian thực qua Groq LLM (`llama-3.1-8b-instant`) |
 | **`mysql`** | `3307` ⚠️ | `3306` | Multi-DB | MySQL 8.0 tự động khởi tạo 3 cơ sở dữ liệu độc lập. **Host port `3307`** (tránh xung đột với MySQL cục bộ đang chạy trên `3306`) |
@@ -70,12 +70,16 @@ cp .env.example .env
 # Trên Windows PowerShell
 Copy-Item .env.example .env
 ```
-Mở file `.env` và điền cấu hình (nếu có API Key từ [Groq Console](https://console.groq.com/keys)):
+Mở file `.env` và điền đầy đủ các biến bắt buộc (xem hướng dẫn chi tiết trong `.env.example`, Groq API Key là tùy chọn từ [Groq Console](https://console.groq.com/keys)):
 ```env
-DB_PASSWORD=root
-Groq__ApiKey=gsk_your_groq_api_key_here
-Groq__Model=llama-3.1-8b-instant
-Groq__BaseUrl=https://api.groq.com/openai/v1
+JWT_SECRET=replace_with_at_least_32_bytes_random_hex_secret
+DB_PASSWORD=your_strong_mysql_password
+RABBITMQ_USER=your_rabbitmq_user
+RABBITMQ_PASS=your_strong_rabbitmq_password
+ADMIN_INITIAL_PASSWORD=
+GROQ_API_KEY=gsk_your_groq_api_key_here
+GROQ_MODEL=llama-3.1-8b-instant
+GROQ_BASE_URL=https://api.groq.com/openai/v1
 ```
 *(Nếu chưa có Groq API Key, `ai-service` vẫn hoạt động với cơ chế Rule-based Engine cục bộ mà không gặp lỗi).*
 
