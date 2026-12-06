@@ -9,6 +9,7 @@ services:
     ports:
       - "3307:3306"
     environment:
+      TZ: Asia/Ho_Chi_Minh
       MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
     volumes:
       - mysql_data:/var/lib/mysql
@@ -56,8 +57,9 @@ services:
     ports:
       - "5001:8080"
     environment:
+      - TZ=Asia/Ho_Chi_Minh
       - SERVER_PORT=8080
-      - SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/auth_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8
+      - SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/auth_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8&serverTimezone=Asia/Ho_Chi_Minh
       - SPRING_DATASOURCE_USERNAME=root
       - SPRING_DATASOURCE_PASSWORD=${DB_PASSWORD:?DB_PASSWORD is required}
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required}
@@ -89,8 +91,9 @@ services:
     ports:
       - "5002:8080"
     environment:
+      - TZ=Asia/Ho_Chi_Minh
       - SERVER_PORT=8080
-      - SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/warehouse_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8
+      - SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/warehouse_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8&serverTimezone=Asia/Ho_Chi_Minh
       - SPRING_DATASOURCE_USERNAME=root
       - SPRING_DATASOURCE_PASSWORD=${DB_PASSWORD:?DB_PASSWORD is required}
       - SPRING_RABBITMQ_HOST=rabbitmq
@@ -130,8 +133,9 @@ services:
     ports:
       - "5003:8080"
     environment:
+      - TZ=Asia/Ho_Chi_Minh
       - SERVER_PORT=8080
-      - SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/supplier_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8
+      - SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/supplier_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8&serverTimezone=Asia/Ho_Chi_Minh
       - SPRING_DATASOURCE_USERNAME=root
       - SPRING_DATASOURCE_PASSWORD=${DB_PASSWORD:?DB_PASSWORD is required}
       - INVENTORY_SERVICE_URL=http://inventory-service:8080
@@ -171,6 +175,7 @@ services:
     ports:
       - "5004:8080"
     environment:
+      - TZ=Asia/Ho_Chi_Minh
       - SERVER_PORT=8080
       - INVENTORY_SERVICE_URL=http://inventory-service:8080
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required}
@@ -201,6 +206,7 @@ services:
     ports:
       - "5005:8080"
     environment:
+      - TZ=Asia/Ho_Chi_Minh
       - SERVER_PORT=8080
       - INVENTORY_SERVICE_URL=http://inventory-service:8080
       - GROQ_API_KEY=${GROQ_API_KEY:-}
@@ -234,6 +240,7 @@ services:
     ports:
       - "5000:8080"
     environment:
+      - TZ=Asia/Ho_Chi_Minh
       - SERVER_PORT=8080
       - AUTH_SERVICE_URL=http://auth-service:8080
       - INVENTORY_SERVICE_URL=http://inventory-service:8080

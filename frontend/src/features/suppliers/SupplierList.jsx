@@ -18,6 +18,7 @@ import {
 import { toast } from "sonner";
 import PageWrapper from "../../components/layout/PageWrapper";
 import Modal from "../../components/ui/Modal";
+import CreatableCombobox from "../../components/ui/CreatableCombobox";
 import { TableRowsSkeleton } from "../../components/ui/Skeleton";
 import SupplierFilterForm from "./SupplierFilterForm";
 import { supplierService } from "../../services/supplierService";
@@ -198,6 +199,30 @@ export default function SupplierList() {
     });
     setIsEditModalOpen(true);
   };
+
+  const addressOptions = useMemo(() => {
+    const map = new Map();
+    for (const base of [
+      "Hà Nội",
+      "TP. Hồ Chí Minh",
+      "Đà Nẵng",
+      "Hải Phòng",
+      "Cần Thơ",
+      "Bắc Ninh",
+      "Bình Dương",
+    ]) {
+      map.set(base.toLowerCase(), base);
+    }
+    if (Array.isArray(suppliers)) {
+      for (const sup of suppliers) {
+        const addr = typeof sup?.address === "string" ? sup.address.trim() : "";
+        if (addr && !map.has(addr.toLowerCase())) {
+          map.set(addr.toLowerCase(), addr);
+        }
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, "vi"));
+  }, [suppliers]);
 
   const filteredSuppliers = useMemo(() => {
     if (!Array.isArray(suppliers)) return [];
@@ -609,17 +634,17 @@ export default function SupplierList() {
               <label className="block text-xs font-semibold text-slate-600">
                 Địa chỉ
               </label>
-              <input
+              <CreatableCombobox
                 value={createForm.address}
                 maxLength={300}
-                onChange={(e) =>
+                options={addressOptions}
+                onChange={(val) =>
                   setCreateForm((prev) => ({
                     ...prev,
-                    address: e.target.value,
+                    address: val,
                   }))
                 }
-                placeholder="Ví dụ: TP HCM"
-                className="w-full h-10 px-3.5 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-blue-600"
+                placeholder="Chọn hoặc nhập địa chỉ..."
               />
             </div>
 
@@ -739,14 +764,14 @@ export default function SupplierList() {
               <label className="block text-xs font-semibold text-slate-600">
                 Địa chỉ
               </label>
-              <input
+              <CreatableCombobox
                 value={editForm.address}
                 maxLength={300}
-                onChange={(e) =>
-                  setEditForm((prev) => ({ ...prev, address: e.target.value }))
+                options={addressOptions}
+                onChange={(val) =>
+                  setEditForm((prev) => ({ ...prev, address: val }))
                 }
-                placeholder="Ví dụ: TP HCM"
-                className="w-full h-10 px-3.5 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-blue-600"
+                placeholder="Chọn hoặc nhập địa chỉ..."
               />
             </div>
 

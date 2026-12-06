@@ -49,4 +49,10 @@ public class StockTransaction {
 
     @Column(length = 500)
     private String note;
+
+    @Column(name = "created_by_id")
+    private Integer createdById;
+
+    @Column(name = "created_by", length = 50)
+    private String createdBy;
 }

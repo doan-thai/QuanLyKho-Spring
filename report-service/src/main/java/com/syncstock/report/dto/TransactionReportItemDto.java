@@ -16,6 +16,7 @@ public class TransactionReportItemDto {
     private Integer id;
     private Integer productId;
     private String productName;
+    private String unit;
     private Integer quantity;
     private BigDecimal unitPrice;
     private BigDecimal totalAmount;
@@ -25,6 +26,8 @@ public class TransactionReportItemDto {
     private LocalDateTime date;
     private LocalDateTime transactionDate;
     private String note;
+    private Integer createdById;
+    private String createdBy;
 
     public String getType() {
         return type != null ? type : transactionType;

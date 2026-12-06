@@ -1,5 +1,6 @@
 package com.syncstock.inventory.service;
 
+import com.syncstock.common.security.UserPrincipal;
 import com.syncstock.inventory.dto.ExportRequest;
 import com.syncstock.inventory.dto.ImportRequest;
 import com.syncstock.inventory.dto.ReceiptResponse;
@@ -15,6 +16,7 @@ import com.syncstock.inventory.repository.ExportReceiptRepository;
 import com.syncstock.inventory.repository.ImportReceiptRepository;
 import com.syncstock.inventory.repository.ProductRepository;
 import com.syncstock.inventory.repository.StockTransactionRepository;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -27,6 +29,8 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.lang.reflect.Field;
@@ -85,6 +89,11 @@ class InventoryServiceTest {
                 .build();
     }
 
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+    }
+
     @Test
     @DisplayName("getStockOverview: Tính toán chính xác trường isLowStock (stock < minStock)")
     void getStockOverview_ShouldCalculateIsLowStock() {
@@ -105,15 +114,15 @@ class InventoryServiceTest {
                 10,
                 1,
                 "Laptop Dell XPS 15",
+                "Cái",
                 5,
                 BigDecimal.valueOf(15000000),
-                BigDecimal.valueOf(75000000),
                 1,
                 "IMPORT",
-                "IMPORT",
                 LocalDateTime.now(),
-                LocalDateTime.now(),
-                "Nhập theo phiếu 1"
+                "Nhập theo phiếu 1",
+                2,
+                "thukho01"
         );
 
         when(stockTransactionRepository.findTransactionHistory(any(Pageable.class))).thenReturn(List.of(mockResp));
@@ -125,6 +134,9 @@ class InventoryServiceTest {
         assertEquals("IMPORT", result.get(0).getType());
         assertEquals("IMPORT", result.get(0).getTransactionType());
         assertEquals("Laptop Dell XPS 15", result.get(0).getProductName());
+        assertEquals("Cái", result.get(0).getUnit());
+        assertEquals(2, result.get(0).getCreatedById());
+        assertEquals("thukho01", result.get(0).getCreatedBy());
         assertEquals(BigDecimal.valueOf(75000000), result.get(0).getTotalAmount());
     }
 
@@ -309,5 +321,148 @@ class InventoryServiceTest {
                 .anyMatch(RabbitTemplate.class::equals);
         assertFalse(hasRabbitTemplateField,
                 "InventoryService must publish via ApplicationEventPublisher rather than calling RabbitTemplate inside @Transactional");
+    }
+
+    @Test
+    @DisplayName("importStock: Ghi nhận đúng createdById & createdBy từ UserPrincipal trong SecurityContextHolder")
+    void importStock_WithAuthenticatedUserPrincipal_ShouldRecordCreatedByFromSecurityContext() {
+        UserPrincipal principal = UserPrincipal.builder()
+                .userId(7)
+                .username("thukho_minh")
+                .role("ThuKho")
+                .active(true)
+                .build();
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities())
+        );
+
+        ImportRequest request = ImportRequest.builder()
+                .code("PN-AUDIT-001")
+                .supplierId(1)
+                .items(List.of(StockItemRequest.builder().productId(1).quantity(2).price(BigDecimal.valueOf(100000)).build()))
+                .build();
+
+        when(importReceiptRepository.save(any(ImportReceipt.class))).thenAnswer(inv -> {
+            ImportReceipt r = inv.getArgument(0);
+            r.setId(501);
+            return r;
+        });
+        when(productRepository.findById(1)).thenReturn(Optional.of(normalProduct));
+
+        ReceiptResponse response = inventoryService.importStock(request);
+
+        assertEquals(7, response.getCreatedById());
+        assertEquals("thukho_minh", response.getCreatedBy());
+        verify(importReceiptRepository).save(argThat(r ->
+                Integer.valueOf(7).equals(r.getCreatedById()) && "thukho_minh".equals(r.getCreatedBy())
+        ));
+        verify(stockTransactionRepository).save(argThat(tx ->
+                Integer.valueOf(7).equals(tx.getCreatedById()) && "thukho_minh".equals(tx.getCreatedBy())
+        ));
+    }
+
+    @Test
+    @DisplayName("exportStock: Không có SecurityContext -> fallback createdBy = 'system', createdById = null")
+    void exportStock_WithoutSecurityContext_ShouldFallbackToSystem() {
+        SecurityContextHolder.clearContext();
+
+        ExportRequest request = ExportRequest.builder()
+                .code("PX-AUDIT-001")
+                .reason("Khách lẻ")
+                .items(List.of(StockItemRequest.builder().productId(1).quantity(2).price(BigDecimal.valueOf(150000)).build()))
+                .build();
+
+        when(exportReceiptRepository.save(any(ExportReceipt.class))).thenAnswer(inv -> {
+            ExportReceipt r = inv.getArgument(0);
+            r.setId(601);
+            return r;
+        });
+        when(productRepository.findById(1)).thenReturn(Optional.of(normalProduct));
+
+        ReceiptResponse response = inventoryService.exportStock(request);
+
+        assertNull(response.getCreatedById());
+        assertEquals("system", response.getCreatedBy());
+        verify(exportReceiptRepository).save(argThat(r ->
+                r.getCreatedById() == null && "system".equals(r.getCreatedBy())
+        ));
+        verify(stockTransactionRepository).save(argThat(tx ->
+                tx.getCreatedById() == null && "system".equals(tx.getCreatedBy())
+        ));
+    }
+
+    @Test
+    @DisplayName("exportStock: Ghi nhận đúng createdById & createdBy từ UserPrincipal trong SecurityContextHolder")
+    void exportStock_WithAuthenticatedUserPrincipal_ShouldRecordCreatedByFromSecurityContext() {
+        UserPrincipal principal = UserPrincipal.builder()
+                .userId(12)
+                .username("admin_kho")
+                .role("Admin")
+                .active(true)
+                .build();
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities())
+        );
+
+        ExportRequest request = ExportRequest.builder()
+                .code("PX-AUDIT-002")
+                .reason("Dự án A")
+                .items(List.of(StockItemRequest.builder().productId(1).quantity(3).price(BigDecimal.valueOf(200000)).build()))
+                .build();
+
+        when(exportReceiptRepository.save(any(ExportReceipt.class))).thenAnswer(inv -> {
+            ExportReceipt r = inv.getArgument(0);
+            r.setId(602);
+            return r;
+        });
+        when(productRepository.findById(1)).thenReturn(Optional.of(normalProduct));
+
+        ReceiptResponse response = inventoryService.exportStock(request);
+
+        assertEquals(12, response.getCreatedById());
+        assertEquals("admin_kho", response.getCreatedBy());
+        verify(exportReceiptRepository).save(argThat(r ->
+                Integer.valueOf(12).equals(r.getCreatedById()) && "admin_kho".equals(r.getCreatedBy())
+        ));
+        verify(stockTransactionRepository).save(argThat(tx ->
+                Integer.valueOf(12).equals(tx.getCreatedById()) && "admin_kho".equals(tx.getCreatedBy())
+        ));
+    }
+
+    @Test
+    @DisplayName("importStock: Principal không phải UserPrincipal nhưng Authentication có getName -> lấy getName thay vì 'system'")
+    void importStock_WithNonUserPrincipalAuthentication_ShouldUseAuthenticationName() {
+        Object customPrincipal = new Object() {
+            @Override
+            public String toString() {
+                return "ignored";
+            }
+        };
+        org.springframework.security.core.Authentication customAuth = mock(org.springframework.security.core.Authentication.class);
+        when(customAuth.isAuthenticated()).thenReturn(true);
+        when(customAuth.getPrincipal()).thenReturn(customPrincipal);
+        when(customAuth.getName()).thenReturn("nhanvien_banhang");
+        SecurityContextHolder.getContext().setAuthentication(customAuth);
+
+        ImportRequest request = ImportRequest.builder()
+                .code("PN-AUDIT-002")
+                .supplierId(1)
+                .items(List.of(StockItemRequest.builder().productId(1).quantity(1).price(BigDecimal.valueOf(50000)).build()))
+                .build();
+
+        when(importReceiptRepository.save(any(ImportReceipt.class))).thenAnswer(inv -> {
+            ImportReceipt r = inv.getArgument(0);
+            r.setId(502);
+            return r;
+        });
+        when(productRepository.findById(1)).thenReturn(Optional.of(normalProduct));
+
+        ReceiptResponse response = inventoryService.importStock(request);
+
+        assertNull(response.getCreatedById());
+        assertEquals("nhanvien_banhang", response.getCreatedBy());
+        verify(importReceiptRepository).save(argThat(r ->
+                r.getCreatedById() == null && "nhanvien_banhang".equals(r.getCreatedBy())
+        ));
     }
 }

@@ -5,6 +5,11 @@ export const productService = {
     getAll: async (params = {}) => {
         return await axiosInstance.get('/inventory/product', { params });
     },
+
+    // Lấy danh sách danh mục & đơn vị tính distinct: /api/inventory/product/options
+    getOptions: async () => {
+        return await axiosInstance.get('/inventory/product/options');
+    },
     
     // Thêm sản phẩm mới
     create: async (data) => {

@@ -1,9 +1,12 @@
 package com.syncstock.inventory.service;
 
 import com.syncstock.inventory.dto.PagedResult;
+import com.syncstock.inventory.dto.ProductOptionsResponse;
 import com.syncstock.inventory.dto.ProductUpsertRequest;
 import com.syncstock.inventory.dto.UploadImageResponse;
+import com.syncstock.inventory.entity.Category;
 import com.syncstock.inventory.entity.Product;
+import com.syncstock.inventory.repository.CategoryRepository;
 import com.syncstock.inventory.repository.ProductRepository;
 import com.syncstock.inventory.repository.StockTransactionRepository;
 import jakarta.persistence.criteria.Predicate;
@@ -28,9 +31,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 
 @Slf4j
@@ -39,6 +46,7 @@ import java.util.UUID;
 public class ProductService {
 
     private final ProductRepository productRepository;
+    private final CategoryRepository categoryRepository;
     private final StockTransactionRepository stockTransactionRepository;
 
     @Value("${file.upload-dir:uploads/images}")
@@ -50,6 +58,14 @@ public class ProductService {
             "image/jpeg",
             "image/png",
             "image/webp"
+    );
+    private static final List<String> DEFAULT_CATEGORIES = List.of(
+            "Điện tử", "Gia dụng", "Thực phẩm", "Đồ uống", "Văn phòng phẩm",
+            "Thiết bị mạng", "Phụ kiện", "Hóa mỹ phẩm", "Hàng tiêu dùng", "Vật tư kho"
+    );
+    private static final List<String> DEFAULT_UNITS = List.of(
+            "Cái", "Chiếc", "Hộp", "Thùng", "Chai", "Lon", "Gói", "Túi",
+            "Kg", "Gram", "Lít", "Bộ", "Cuộn", "Quyển", "Lốc"
     );
 
     @Transactional(readOnly = true)
@@ -89,6 +105,43 @@ public class ProductService {
     }
 
     @Transactional(readOnly = true)
+    public ProductOptionsResponse getProductOptions() {
+        Map<String, String> categoryMap = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (String defaultCategory : DEFAULT_CATEGORIES) {
+            addDistinctOption(categoryMap, defaultCategory);
+        }
+        for (Category cat : categoryRepository.findAll()) {
+            addDistinctOption(categoryMap, cat != null ? cat.getName() : null);
+        }
+        for (String catName : productRepository.findDistinctCategories()) {
+            addDistinctOption(categoryMap, catName);
+        }
+
+        Map<String, String> unitMap = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (String defaultUnit : DEFAULT_UNITS) {
+            addDistinctOption(unitMap, defaultUnit);
+        }
+        for (String unitName : productRepository.findDistinctUnits()) {
+            addDistinctOption(unitMap, unitName);
+        }
+
+        Collator viCollator = Collator.getInstance(Locale.forLanguageTag("vi-VN"));
+        viCollator.setStrength(Collator.PRIMARY);
+
+        List<String> categories = categoryMap.values().stream()
+                .sorted(viCollator)
+                .toList();
+        List<String> units = unitMap.values().stream()
+                .sorted(viCollator)
+                .toList();
+
+        return ProductOptionsResponse.builder()
+                .categories(categories)
+                .units(units)
+                .build();
+    }
+
+    @Transactional(readOnly = true)
     public Product getProductById(Integer id) {
         return productRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy sản phẩm với ID: " + id));
@@ -96,24 +149,27 @@ public class ProductService {
 
     @Transactional
     public Product createProduct(ProductUpsertRequest request) {
+        String categoryName = request.getCategory().trim();
         Product product = Product.builder()
                 .name(request.getName().trim())
-                .category(request.getCategory().trim())
+                .category(categoryName)
                 .unit(request.getUnit().trim())
                 .stock(Math.max(0, request.getStock() != null ? request.getStock() : 0))
                 .minStock(Math.max(0, request.getMinStock() != null ? request.getMinStock() : 10))
                 .imageUrl(request.getImageUrl() != null && !request.getImageUrl().trim().isEmpty() ? request.getImageUrl().trim() : null)
                 .build();
 
+        syncCategoryIfMissing(categoryName);
         return productRepository.save(product);
     }
 
     @Transactional
     public void updateProduct(Integer id, ProductUpsertRequest request) {
         Product product = getProductById(id);
+        String categoryName = request.getCategory().trim();
 
         product.setName(request.getName().trim());
-        product.setCategory(request.getCategory().trim());
+        product.setCategory(categoryName);
         product.setUnit(request.getUnit().trim());
         // Bảo vệ tính toàn vẹn: nếu sản phẩm đã có lịch sử giao dịch thì giữ nguyên stock
         // (stock chỉ được thay đổi qua phiếu nhập/xuất kho).
@@ -125,7 +181,28 @@ public class ProductService {
         product.setMinStock(Math.max(0, request.getMinStock() != null ? request.getMinStock() : 10));
         product.setImageUrl(request.getImageUrl() != null && !request.getImageUrl().trim().isEmpty() ? request.getImageUrl().trim() : null);
 
+        syncCategoryIfMissing(categoryName);
         productRepository.save(product);
+    }
+
+    private void syncCategoryIfMissing(String rawCategory) {
+        if (rawCategory == null) {
+            return;
+        }
+        String trimmed = rawCategory.trim();
+        if (!trimmed.isEmpty() && !categoryRepository.existsByNameIgnoreCase(trimmed)) {
+            categoryRepository.save(Category.builder().name(trimmed).build());
+        }
+    }
+
+    private void addDistinctOption(Map<String, String> target, String rawValue) {
+        if (rawValue == null) {
+            return;
+        }
+        String trimmed = rawValue.trim();
+        if (!trimmed.isEmpty()) {
+            target.putIfAbsent(trimmed, trimmed);
+        }
     }
 
     @Transactional

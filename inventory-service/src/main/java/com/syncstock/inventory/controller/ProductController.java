@@ -1,6 +1,7 @@
 package com.syncstock.inventory.controller;
 
 import com.syncstock.inventory.dto.PagedResult;
+import com.syncstock.inventory.dto.ProductOptionsResponse;
 import com.syncstock.inventory.dto.ProductUpsertRequest;
 import com.syncstock.inventory.dto.UploadImageResponse;
 import com.syncstock.inventory.entity.Product;
@@ -41,6 +42,11 @@ public class ProductController {
     ) {
         PagedResult<Product> result = productService.getProducts(searchName, category, pageNumber, pageSize);
         return ResponseEntity.ok(result);
+    }
+
+    @GetMapping("/options")
+    public ResponseEntity<ProductOptionsResponse> getProductOptions() {
+        return ResponseEntity.ok(productService.getProductOptions());
     }
 
     @GetMapping("/{id}")

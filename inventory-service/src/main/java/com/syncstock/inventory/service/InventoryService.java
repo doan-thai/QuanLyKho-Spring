@@ -1,5 +1,6 @@
 package com.syncstock.inventory.service;
 
+import com.syncstock.common.security.UserPrincipal;
 import com.syncstock.inventory.dto.ExportRequest;
 import com.syncstock.inventory.dto.ImportRequest;
 import com.syncstock.inventory.dto.ReceiptResponse;
@@ -21,12 +22,16 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
@@ -42,6 +47,8 @@ public class InventoryService {
     private final ExportReceiptRepository exportReceiptRepository;
     private final StockTransactionRepository stockTransactionRepository;
     private final ApplicationEventPublisher applicationEventPublisher;
+
+    private static final ZoneId VIETNAM_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     @Transactional(readOnly = true)
     public List<StockItemResponse> getStockOverview() {
@@ -77,11 +84,16 @@ public class InventoryService {
             ticketCode = generateReceiptCode("PN");
         }
 
+        CurrentUser currentUser = resolveCurrentUser();
+        LocalDateTime now = LocalDateTime.now(VIETNAM_ZONE);
+
         ImportReceipt receipt = ImportReceipt.builder()
                 .code(ticketCode.trim())
                 .note(request.getNote() != null ? request.getNote().trim() : "")
                 .supplierId(request.getSupplierId())
-                .importDate(LocalDateTime.now())
+                .importDate(now)
+                .createdById(currentUser.id())
+                .createdBy(currentUser.username())
                 .build();
 
         receipt = importReceiptRepository.save(receipt);
@@ -111,8 +123,10 @@ public class InventoryService {
                     .quantity(item.getQuantity())
                     .unitPrice(unitPrice)
                     .supplierId(request.getSupplierId())
-                    .transactionDate(LocalDateTime.now())
+                    .transactionDate(now)
                     .note(note)
+                    .createdById(currentUser.id())
+                    .createdBy(currentUser.username())
                     .build();
 
             stockTransactionRepository.save(transaction);
@@ -145,6 +159,8 @@ public class InventoryService {
                 .message("Nhập kho thành công!")
                 .receiptId(receipt.getId())
                 .code(receipt.getCode())
+                .createdById(currentUser.id())
+                .createdBy(currentUser.username())
                 .build();
     }
 
@@ -163,10 +179,15 @@ public class InventoryService {
             ticketCode = generateReceiptCode("PX");
         }
 
+        CurrentUser currentUser = resolveCurrentUser();
+        LocalDateTime now = LocalDateTime.now(VIETNAM_ZONE);
+
         ExportReceipt receipt = ExportReceipt.builder()
                 .code(ticketCode.trim())
                 .reason(!exportReason.isBlank() ? exportReason : "Xuất kho")
-                .exportDate(LocalDateTime.now())
+                .exportDate(now)
+                .createdById(currentUser.id())
+                .createdBy(currentUser.username())
                 .build();
 
         receipt = exportReceiptRepository.save(receipt);
@@ -204,8 +225,10 @@ public class InventoryService {
                     .quantity(item.getQuantity())
                     .unitPrice(unitPrice)
                     .supplierId(null)
-                    .transactionDate(LocalDateTime.now())
+                    .transactionDate(now)
                     .note(note)
+                    .createdById(currentUser.id())
+                    .createdBy(currentUser.username())
                     .build();
 
             stockTransactionRepository.save(transaction);
@@ -217,11 +240,48 @@ public class InventoryService {
                 .message("Xuất kho thành công!")
                 .receiptId(receipt.getId())
                 .code(receipt.getCode())
+                .createdById(currentUser.id())
+                .createdBy(currentUser.username())
                 .build();
     }
 
+    private CurrentUser resolveCurrentUser() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return new CurrentUser(null, "system");
+        }
+        Object principal = authentication.getPrincipal();
+        if (principal instanceof UserPrincipal userPrincipal) {
+            String username = (userPrincipal.getUsername() != null && !userPrincipal.getUsername().isBlank())
+                    ? userPrincipal.getUsername().trim()
+                    : fallbackAuthName(authentication);
+            return new CurrentUser(userPrincipal.getUserId(), username);
+        }
+        if (principal instanceof UserDetails userDetails) {
+            String username = (userDetails.getUsername() != null && !userDetails.getUsername().isBlank())
+                    ? userDetails.getUsername().trim()
+                    : fallbackAuthName(authentication);
+            return new CurrentUser(null, username);
+        }
+        if (principal instanceof String name && !name.isBlank() && !"anonymousUser".equalsIgnoreCase(name)) {
+            return new CurrentUser(null, name.trim());
+        }
+        return new CurrentUser(null, fallbackAuthName(authentication));
+    }
+
+    private String fallbackAuthName(Authentication authentication) {
+        String authName = authentication.getName();
+        if (authName != null && !authName.isBlank() && !"anonymousUser".equalsIgnoreCase(authName.trim())) {
+            return authName.trim();
+        }
+        return "system";
+    }
+
+    private record CurrentUser(Integer id, String username) {
+    }
+
     private String generateReceiptCode(String prefix) {
-        String timestamp = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").format(LocalDateTime.now());
+        String timestamp = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").format(LocalDateTime.now(VIETNAM_ZONE));
         int randomPart = ThreadLocalRandom.current().nextInt(100, 1000);
         return prefix + "-" + timestamp + "-" + randomPart;
     }

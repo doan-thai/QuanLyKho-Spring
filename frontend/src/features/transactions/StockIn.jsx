@@ -14,12 +14,15 @@ import {
 import PageWrapper from "../../components/layout/PageWrapper";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import CurrencyInput, { parseVndInteger } from "../../components/ui/CurrencyInput";
 import Modal from "../../components/ui/Modal";
 import AddStockItemForm from "./AddStockItemForm";
 import { stockService } from "../../services/stockService";
 import { productService } from "../../services/productService";
 import { supplierService } from "../../services/supplierService";
 import PrintTicketModal from "./PrintTicketModal";
+import useAuthStore from "../../lib/authStore";
+import { extractUserIdFromToken } from "../../lib/formatters";
 import { extractApiErrorMessage } from "../../lib/errorUtils";
 
 const DRAFT_KEY = "stock-in-draft-v1";
@@ -56,6 +59,11 @@ const readInitialDraft = () => {
 
 export default function StockIn() {
   const queryClient = useQueryClient();
+  const currentUsername = useAuthStore((state) => state.username);
+  const authUser = useAuthStore((state) => state.user);
+  const authToken = useAuthStore((state) => state.token);
+  const fallbackUserId =
+    authUser?.id ?? authUser?.userId ?? extractUserIdFromToken(authToken);
   const [initialDraft] = useState(() => readInitialDraft());
 
   const [items, setItems] = useState(() =>
@@ -143,10 +151,15 @@ export default function StockIn() {
 
   const createTicketMutation = useMutation({
     mutationFn: ({ payload }) => stockService.createInwardTicket(payload),
-    onSuccess: (_, variables) => {
+    onSuccess: (response, variables) => {
       toast.success("Lưu phiếu nhập kho thành công");
 
-      setPrintData(variables.printSnapshot);
+      setPrintData({
+        ...variables.printSnapshot,
+        code: response?.data?.code || variables.printSnapshot.code,
+        createdBy: response?.data?.createdBy || currentUsername || null,
+        createdById: response?.data?.createdById ?? fallbackUserId ?? null,
+      });
 
       setItems([]);
       setSupplier("");
@@ -189,7 +202,7 @@ export default function StockIn() {
     const formattedItems = items.map((item) => ({
       productId: item.productId,
       quantity: Math.max(1, Number.parseInt(String(item.quantity), 10) || 1),
-      price: Math.max(0, Number.parseInt(String(item.importPrice), 10) || 0),
+      price: parseVndInteger(item.importPrice),
     }));
 
     const selectedSupplier = suppliers.find((s) => s.id === Number(supplier));
@@ -203,17 +216,23 @@ export default function StockIn() {
       },
       printSnapshot: {
         code: codeForSubmit,
-        date: importDate,
+        date: new Date().toISOString(),
         partnerName: selectedSupplier ? selectedSupplier.name : "Không rõ",
-        reason: note,
-        items: items.map((item) => ({
-          ...item,
-          quantity: Math.max(1, Number.parseInt(String(item.quantity), 10) || 1),
-          importPrice: Math.max(
-            0,
-            Number.parseInt(String(item.importPrice), 10) || 0
-          ),
-        })),
+        partnerPhone: selectedSupplier?.phone || "",
+        partnerAddress: selectedSupplier?.address || "",
+        note,
+        items: items.map((item) => {
+          const matchedProduct = products.find((p) => p.id === item.productId);
+          return {
+            ...item,
+            unit: item.unit || matchedProduct?.unit || "—",
+            quantity: Math.max(
+              1,
+              Number.parseInt(String(item.quantity), 10) || 1
+            ),
+            unitPrice: parseVndInteger(item.importPrice),
+          };
+        }),
       },
     });
   };
@@ -335,28 +354,13 @@ export default function StockIn() {
                           />
                         </td>
                         <td className="px-5 py-3.5 text-right">
-                          <Input
-                            type="number"
-                            min="0"
-                            value={item.importPrice}
-                            onChange={(e) =>
-                              updateItem(
-                                item.tempId,
-                                "importPrice",
-                                e.target.value
-                              )
+                          <CurrencyInput
+                            value={item.importPrice ?? 0}
+                            onChange={(val) =>
+                              updateItem(item.tempId, "importPrice", val)
                             }
-                            onBlur={(e) =>
-                              updateItem(
-                                item.tempId,
-                                "importPrice",
-                                Math.max(
-                                  0,
-                                  Number.parseInt(e.target.value, 10) || 0
-                                )
-                              )
-                            }
-                            className="w-28 h-9 ml-auto text-right font-medium tabular-nums"
+                            aria-label={`Đơn giá ${item.name}`}
+                            className="w-32 h-9 ml-auto text-right font-medium"
                           />
                         </td>
                         <td className="px-5 py-3.5 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
