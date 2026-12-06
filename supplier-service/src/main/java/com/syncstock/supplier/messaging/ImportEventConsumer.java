@@ -1,8 +1,10 @@
 package com.syncstock.supplier.messaging;
 
 import com.syncstock.supplier.config.RabbitMQConfig;
+import com.syncstock.supplier.entity.ProcessedEvent;
 import com.syncstock.supplier.entity.SupplierInfo;
 import com.syncstock.supplier.event.ImportCompletedEvent;
+import com.syncstock.supplier.repository.ProcessedEventRepository;
 import com.syncstock.supplier.repository.SupplierRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,12 +29,18 @@ import java.util.Optional;
 public class ImportEventConsumer {
 
     private final SupplierRepository supplierRepository;
+    private final ProcessedEventRepository processedEventRepository;
 
     @RabbitListener(queues = RabbitMQConfig.IMPORT_QUEUE)
     @Transactional
     public void handleImportCompleted(ImportCompletedEvent event) {
         if (event == null || event.getSupplierId() == null) {
             log.warn("[RabbitMQ] Received null or incomplete ImportCompletedEvent, skipping.");
+            return;
+        }
+
+        if (event.getReceiptId() != null && processedEventRepository.existsByReceiptId(event.getReceiptId())) {
+            log.info("[Idempotent] ImportCompletedEvent receiptId={} already processed, skipping.", event.getReceiptId());
             return;
         }
 
@@ -71,6 +79,13 @@ public class ImportEventConsumer {
         supplier.setReliabilityScore(newScore);
 
         supplierRepository.save(supplier);
+
+        if (event.getReceiptId() != null) {
+            processedEventRepository.saveAndFlush(ProcessedEvent.builder()
+                    .receiptId(event.getReceiptId())
+                    .processedAt(LocalDateTime.now())
+                    .build());
+        }
 
         log.info("[RabbitMQ] Updated supplier #{} ({}): transactions={}, totalValue={}, score={}",
                 supplier.getId(), supplier.getName(), newCount, newTotalValue, newScore);

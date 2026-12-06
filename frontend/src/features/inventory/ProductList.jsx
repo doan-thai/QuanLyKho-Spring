@@ -24,6 +24,7 @@ import {
 import { toast } from "sonner";
 import PageWrapper from "../../components/layout/PageWrapper";
 import Modal from "../../components/ui/Modal";
+import CreatableCombobox from "../../components/ui/CreatableCombobox";
 import { TableRowsSkeleton } from "../../components/ui/Skeleton";
 import ProductFilterForm from "./ProductFilterForm";
 import { productService } from "../../services/productService";
@@ -56,6 +57,56 @@ const defaultForm = {
 
 const PAGE_SIZE = 10;
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+
+const DEFAULT_PRODUCT_CATEGORIES = [
+  "Điện tử",
+  "Gia dụng",
+  "Thực phẩm",
+  "Đồ uống",
+  "Văn phòng phẩm",
+  "Thiết bị mạng",
+  "Phụ kiện",
+  "Hóa mỹ phẩm",
+  "Hàng tiêu dùng",
+  "Vật tư kho",
+];
+
+const DEFAULT_PRODUCT_UNITS = [
+  "Cái",
+  "Chiếc",
+  "Hộp",
+  "Thùng",
+  "Chai",
+  "Lon",
+  "Gói",
+  "Túi",
+  "Kg",
+  "Gram",
+  "Lít",
+  "Bộ",
+  "Cuộn",
+  "Quyển",
+  "Lốc",
+];
+
+const mergeDistinctOptions = (defaults, dynamicList) => {
+  const map = new Map();
+  for (const item of defaults) {
+    const val = typeof item === "string" ? item.trim() : "";
+    if (val && !map.has(val.toLowerCase())) {
+      map.set(val.toLowerCase(), val);
+    }
+  }
+  if (Array.isArray(dynamicList)) {
+    for (const item of dynamicList) {
+      const val = typeof item === "string" ? item.trim() : "";
+      if (val && !map.has(val.toLowerCase())) {
+        map.set(val.toLowerCase(), val);
+      }
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => a.localeCompare(b, "vi"));
+};
 
 export default function ProductList() {
   const queryClient = useQueryClient();
@@ -122,6 +173,28 @@ export default function ProductList() {
       );
     },
   });
+
+  const { data: productOptions = { categories: [], units: [] } } = useQuery({
+    queryKey: ["product-options"],
+    queryFn: async () => {
+      const response = await productService.getOptions();
+      return response?.data || { categories: [], units: [] };
+    },
+  });
+
+  const categoryOptions = useMemo(
+    () =>
+      mergeDistinctOptions(
+        DEFAULT_PRODUCT_CATEGORIES,
+        productOptions?.categories
+      ),
+    [productOptions?.categories]
+  );
+
+  const unitOptions = useMemo(
+    () => mergeDistinctOptions(DEFAULT_PRODUCT_UNITS, productOptions?.units),
+    [productOptions?.units]
+  );
 
   const rawProducts = useMemo(
     () => (Array.isArray(queryResult?.data) ? queryResult.data : []),
@@ -202,6 +275,7 @@ export default function ProductList() {
       toast.success("Thêm sản phẩm thành công");
       closeProductModal();
       queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["product-options"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
     },
     onError: (error) =>
@@ -214,6 +288,7 @@ export default function ProductList() {
       toast.success("Cập nhật sản phẩm thành công");
       closeProductModal();
       queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["product-options"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
     },
     onError: (error) =>
@@ -734,34 +809,34 @@ export default function ProductList() {
                 <label className="block text-xs font-semibold text-slate-600">
                   Danh mục *
                 </label>
-                <input
+                <CreatableCombobox
                   value={productForm.category}
                   maxLength={100}
-                  onChange={(e) =>
+                  options={categoryOptions}
+                  onChange={(val) =>
                     setProductForm((prev) => ({
                       ...prev,
-                      category: e.target.value,
+                      category: val,
                     }))
                   }
-                  className="w-full h-10 px-3.5 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
-                  placeholder="Ví dụ: Điện tử"
+                  placeholder="Chọn hoặc nhập danh mục..."
                 />
               </div>
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-slate-600">
                   Đơn vị tính *
                 </label>
-                <input
+                <CreatableCombobox
                   value={productForm.unit}
                   maxLength={50}
-                  onChange={(e) =>
+                  options={unitOptions}
+                  onChange={(val) =>
                     setProductForm((prev) => ({
                       ...prev,
-                      unit: e.target.value,
+                      unit: val,
                     }))
                   }
-                  className="w-full h-10 px-3.5 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
-                  placeholder="Ví dụ: Cái"
+                  placeholder="Chọn hoặc nhập đơn vị..."
                 />
               </div>
             </div>

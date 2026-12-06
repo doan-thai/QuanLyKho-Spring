@@ -11,8 +11,13 @@ import {
 import PageWrapper from "../../components/layout/PageWrapper";
 import { TableRowsSkeleton } from "../../components/ui/Skeleton";
 import { stockService } from "../../services/stockService";
+import { supplierService } from "../../services/supplierService";
 import Modal from "../../components/ui/Modal";
 import PrintActionButton from "../../components/print/PrintActionButton";
+import {
+  formatCreatorLabel,
+  formatVietnamDateTime,
+} from "../../lib/formatters";
 
 const resolveTransactionType = (item) =>
   String(item?.type || item?.transactionType || "").toUpperCase();
@@ -26,21 +31,22 @@ const isImportTransaction = (item) => {
   );
 };
 
-const formatDateTime = (raw) => {
-  if (!raw) return "-";
-  const d = new Date(raw);
-  return Number.isNaN(d.getTime()) ? "-" : d.toLocaleString("vi-VN");
-};
+const formatDateTime = (raw) =>
+  formatVietnamDateTime(raw, { includeSeconds: true }) || "-";
 
-const formatDateOnly = (raw) => {
-  if (!raw) return "-";
-  const d = new Date(raw);
-  return Number.isNaN(d.getTime()) ? "-" : d.toLocaleDateString("vi-VN");
+const extractPartnerFromNote = (rawNote) => {
+  const note = String(rawNote || "").trim();
+  const match = note.match(/Khách:\s*([^—]+)/i);
+  if (match && match[1]) {
+    return match[1].trim();
+  }
+  return "";
 };
 
 export default function StockInHistory() {
   const [activeLogType, setActiveLogType] = useState("ALL");
   const [searchTerm, setSearchTerm] = useState("");
+  const [limit, setLimit] = useState(10);
   const [selectedTransaction, setSelectedTransaction] = useState(null);
 
   const {
@@ -49,9 +55,17 @@ export default function StockInHistory() {
     isError,
     refetch,
   } = useQuery({
-    queryKey: ["stock-history"],
+    queryKey: ["stock-history", limit],
     queryFn: async () => {
-      const res = await stockService.getHistory({ limit: 300 });
+      const res = await stockService.getHistory({ limit });
+      return Array.isArray(res?.data) ? res.data : [];
+    },
+  });
+
+  const { data: suppliers = [] } = useQuery({
+    queryKey: ["suppliers"],
+    queryFn: async () => {
+      const res = await supplierService.getAll();
       return Array.isArray(res?.data) ? res.data : [];
     },
   });
@@ -69,22 +83,50 @@ export default function StockInHistory() {
       String(item.productName || item.name || "")
         .toLowerCase()
         .includes(searchLower) ||
+      formatCreatorLabel(item.createdBy, item.createdById)
+        .toLowerCase()
+        .includes(searchLower) ||
       String(item.note || "")
         .toLowerCase()
         .includes(searchLower);
     return matchTab && matchSearch;
   });
 
+  const selectedSupplier = selectedTransaction?.supplierId
+    ? suppliers.find((s) => s.id === selectedTransaction.supplierId)
+    : null;
+
   return (
     <PageWrapper>
       <div className="space-y-6">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
-            Nhật ký giao dịch kho
-          </h2>
-          <p className="text-sm text-slate-500 mt-1">
-            Tra cứu lịch sử nhập xuất và in lại phiếu chi tiết khi cần thiết.
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+          <div>
+            <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
+              Nhật ký giao dịch kho
+            </h2>
+            <p className="text-sm text-slate-500 mt-1">
+              Hiển thị {limit} giao dịch gần nhất — tra cứu lịch sử nhập xuất và
+              in lại phiếu chi tiết khi cần thiết.
+            </p>
+          </div>
+          <div className="inline-flex items-center gap-2 self-start sm:self-auto">
+            <label
+              htmlFor="history-limit-select"
+              className="text-xs font-semibold text-slate-500"
+            >
+              Số dòng:
+            </label>
+            <select
+              id="history-limit-select"
+              value={limit}
+              onChange={(e) => setLimit(Number(e.target.value) || 10)}
+              className="h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 outline-none focus:border-blue-600"
+            >
+              <option value={10}>10 giao dịch gần nhất</option>
+              <option value={20}>20 giao dịch gần nhất</option>
+              <option value={50}>50 giao dịch gần nhất</option>
+            </select>
+          </div>
         </div>
 
         <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
@@ -97,7 +139,7 @@ export default function StockInHistory() {
               <input
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Tìm theo mã GD, tên sản phẩm, ghi chú..."
+                placeholder="Tìm theo mã GD, sản phẩm, người lập, ghi chú..."
                 className="w-full h-10 pl-10 pr-4 bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 rounded-xl text-sm text-slate-900 outline-none transition-colors"
               />
             </div>
@@ -155,16 +197,17 @@ export default function StockInHistory() {
                   <th className="py-3 px-4 text-center">Loại</th>
                   <th className="py-3 px-4 text-right">Số lượng</th>
                   <th className="py-3 px-4 text-right">Đơn giá</th>
+                  <th className="py-3 px-4">Người lập</th>
                   <th className="py-3 px-4">Thời gian</th>
                   <th className="py-3 pl-4">Ghi chú</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {isLoading ? (
-                  <TableRowsSkeleton rows={6} columns={7} />
+                  <TableRowsSkeleton rows={6} columns={8} />
                 ) : isError ? (
                   <tr>
-                    <td colSpan={7} className="py-16 text-center text-red-600">
+                    <td colSpan={8} className="py-16 text-center text-red-600">
                       <AlertCircle className="mx-auto mb-2" size={28} />
                       <p className="text-sm font-medium mb-3">
                         Không thể tải nhật ký giao dịch.
@@ -180,7 +223,7 @@ export default function StockInHistory() {
                   </tr>
                 ) : filteredLogs.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-16 text-center">
+                    <td colSpan={8} className="py-16 text-center">
                       <FileText
                         className="mx-auto text-slate-300 mb-2"
                         size={32}
@@ -227,6 +270,9 @@ export default function StockInHistory() {
                         </td>
                         <td className="py-3.5 px-4 text-right tabular-nums text-slate-600">
                           {Number(item.unitPrice || 0).toLocaleString("vi-VN")} đ
+                        </td>
+                        <td className="py-3.5 px-4 text-xs font-medium text-slate-700">
+                          {formatCreatorLabel(item.createdBy, item.createdById)}
                         </td>
                         <td className="py-3.5 px-4 text-xs text-slate-500">
                           {formatDateTime(txDateRaw)}
@@ -282,19 +328,30 @@ export default function StockInHistory() {
 
                   <PrintActionButton
                     ticketData={{
-                      code: selectedTransaction.id,
-                      date: formatDateOnly(
+                      code: `GD-${selectedTransaction.id}`,
+                      date:
                         selectedTransaction.date ||
-                          selectedTransaction.transactionDate
-                      ),
-                      partnerName:
-                        selectedTransaction.partnerName || "Không có",
-                      reason: selectedTransaction.note || "Hệ thống ghi nhận",
+                        selectedTransaction.transactionDate,
+                      createdBy: selectedTransaction.createdBy || null,
+                      createdById: selectedTransaction.createdById ?? null,
+                      partnerName: isImportTransaction(selectedTransaction)
+                        ? selectedSupplier?.name ||
+                          (selectedTransaction.supplierId
+                            ? `NCC #${selectedTransaction.supplierId}`
+                            : "Không rõ")
+                        : extractPartnerFromNote(selectedTransaction.note) ||
+                          "Khách lẻ",
+                      partnerPhone: selectedSupplier?.phone || "",
+                      partnerAddress: selectedSupplier?.address || "",
+                      note: selectedTransaction.note || "Hệ thống ghi nhận",
                       items: [
                         {
+                          productId: selectedTransaction.productId,
                           sku: `SP-${selectedTransaction.productId || selectedTransaction.id}`,
                           name: selectedTransaction.productName,
+                          unit: selectedTransaction.unit || "—",
                           quantity: selectedTransaction.quantity,
+                          unitPrice: selectedTransaction.unitPrice ?? 0,
                         },
                       ],
                     }}
@@ -307,11 +364,24 @@ export default function StockInHistory() {
               </div>
 
               <div className="bg-slate-50 rounded-2xl p-4 space-y-4 border border-slate-200/70">
-                <div>
-                  <p className="text-xs font-medium text-slate-500">Sản phẩm</p>
-                  <p className="text-base font-bold text-slate-900 mt-0.5">
-                    {selectedTransaction.productName || "-"}
-                  </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <p className="text-xs font-medium text-slate-500">Sản phẩm</p>
+                    <p className="text-base font-bold text-slate-900 mt-0.5">
+                      {selectedTransaction.productName || "-"}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium text-slate-500">
+                      Người lập
+                    </p>
+                    <p className="text-sm font-semibold text-slate-800 mt-0.5">
+                      {formatCreatorLabel(
+                        selectedTransaction.createdBy,
+                        selectedTransaction.createdById
+                      )}
+                    </p>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-3 gap-3 pt-2 border-t border-slate-200/70">

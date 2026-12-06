@@ -9,11 +9,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+
+import java.lang.reflect.Method;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -33,7 +36,7 @@ class SupplierServiceTest {
     @Mock
     private InventoryAnalyticsClient inventoryAnalyticsClient;
 
-    @InjectMocks
+    private SupplierAnalyticsUpdater supplierAnalyticsUpdater;
     private SupplierService supplierService;
 
     private SupplierInfo supplier1;
@@ -41,6 +44,8 @@ class SupplierServiceTest {
 
     @BeforeEach
     void setUp() {
+        supplierAnalyticsUpdater = new SupplierAnalyticsUpdater(supplierRepository);
+        supplierService = new SupplierService(supplierRepository, inventoryAnalyticsClient, supplierAnalyticsUpdater);
         supplier1 = SupplierInfo.builder()
                 .id(1)
                 .name("Công ty ABC")
@@ -221,6 +226,21 @@ class SupplierServiceTest {
         assertNull(s2.getLastTransactionAt());
         assertEquals(new BigDecimal("25.00"), s2.getReliabilityScore());
 
-        verify(supplierRepository).saveAll(any());
+        InOrder inOrder = inOrder(inventoryAnalyticsClient, supplierRepository);
+        inOrder.verify(inventoryAnalyticsClient).getHistory(2000, "Bearer token123");
+        inOrder.verify(supplierRepository).findAllByOrderByNameAsc();
+        inOrder.verify(supplierRepository).saveAll(any());
+    }
+
+    @Test
+    @DisplayName("C-08: getAnalytics không dùng @Transactional; DB write tách sang SupplierAnalyticsUpdater @Transactional")
+    void getAnalytics_ShouldNotBeTransactional_AndUpdaterShouldBeTransactional() throws NoSuchMethodException {
+        Method getAnalyticsMethod = SupplierService.class.getMethod("getAnalytics", int.class, String.class);
+        assertFalse(getAnalyticsMethod.isAnnotationPresent(Transactional.class),
+                "SupplierService.getAnalytics must NOT be @Transactional so HTTP call does not hold DB connection");
+
+        Method updaterMethod = SupplierAnalyticsUpdater.class.getMethod("recomputeAndPersist", List.class);
+        assertTrue(updaterMethod.isAnnotationPresent(Transactional.class),
+                "SupplierAnalyticsUpdater.recomputeAndPersist must be @Transactional");
     }
 }

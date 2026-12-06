@@ -35,4 +35,10 @@ public class ExportReceipt {
 
     @Column(name = "export_date", nullable = false)
     private LocalDateTime exportDate;
+
+    @Column(name = "created_by_id")
+    private Integer createdById;
+
+    @Column(name = "created_by", length = 50)
+    private String createdBy;
 }

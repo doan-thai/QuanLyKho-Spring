@@ -14,6 +14,8 @@ public class ReceiptResponse {
     private String message;
     private Integer receiptId;
     private String code;
+    private Integer createdById;
+    private String createdBy;
 
     // Support both receiptId and ReceiptId, message and Message for maximum compatibility
     @JsonProperty("ReceiptId")

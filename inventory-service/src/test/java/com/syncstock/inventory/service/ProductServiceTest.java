@@ -1,9 +1,12 @@
 package com.syncstock.inventory.service;
 
 import com.syncstock.inventory.dto.PagedResult;
+import com.syncstock.inventory.dto.ProductOptionsResponse;
 import com.syncstock.inventory.dto.ProductUpsertRequest;
 import com.syncstock.inventory.dto.UploadImageResponse;
+import com.syncstock.inventory.entity.Category;
 import com.syncstock.inventory.entity.Product;
+import com.syncstock.inventory.repository.CategoryRepository;
 import com.syncstock.inventory.repository.ProductRepository;
 import com.syncstock.inventory.repository.StockTransactionRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +27,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -36,6 +40,9 @@ class ProductServiceTest {
 
     @Mock
     private ProductRepository productRepository;
+
+    @Mock
+    private CategoryRepository categoryRepository;
 
     @Mock
     private StockTransactionRepository stockTransactionRepository;
@@ -246,5 +253,83 @@ class ProductServiceTest {
         assertTrue(response.getUrl().startsWith("/images/"));
         assertTrue(response.getUrl().endsWith(".jpg"));
         assertEquals("Upload ảnh thành công!", response.getMessage());
+    }
+
+    @Test
+    @DisplayName("getProductOptions: Gộp danh sách phổ biến mặc định với DB, loại trùng (không phân biệt hoa thường) và sắp xếp tiếng Việt")
+    void getProductOptions_ShouldMergeDeduplicateAndSortCategoriesAndUnits() {
+        when(categoryRepository.findAll()).thenReturn(List.of(
+                Category.builder().id(1).name("Gia dụng").build(),
+                Category.builder().id(2).name("Điện tử").build(),
+                Category.builder().id(3).name("Thiết bị y tế").build()
+        ));
+        when(productRepository.findDistinctCategories()).thenReturn(
+                Arrays.asList("điện tử", "Thực phẩm", "  ", null)
+        );
+        when(productRepository.findDistinctUnits()).thenReturn(
+                Arrays.asList("Hộp", "Cái", "cái", "Ram", "")
+        );
+
+        ProductOptionsResponse options = productService.getProductOptions();
+
+        List<String> expectedCategories = List.of(
+                "Đồ uống", "Điện tử", "Gia dụng", "Hàng tiêu dùng", "Hóa mỹ phẩm",
+                "Phụ kiện", "Thiết bị mạng", "Thiết bị y tế", "Thực phẩm", "Văn phòng phẩm", "Vật tư kho"
+        );
+        List<String> expectedUnits = List.of(
+                "Bộ", "Cái", "Chai", "Chiếc", "Cuộn", "Gói", "Gram", "Hộp",
+                "Kg", "Lít", "Lốc", "Lon", "Quyển", "Ram", "Thùng", "Túi"
+        );
+
+        assertEquals(expectedCategories.size(), options.getCategories().size());
+        assertTrue(options.getCategories().containsAll(expectedCategories));
+        assertEquals(expectedUnits.size(), options.getUnits().size());
+        assertTrue(options.getUnits().containsAll(expectedUnits));
+        assertEquals(1, options.getCategories().stream().filter(c -> c.equalsIgnoreCase("Điện tử")).count());
+        assertEquals(1, options.getUnits().stream().filter(u -> u.equalsIgnoreCase("Cái")).count());
+    }
+
+    @Test
+    @DisplayName("createProduct: Danh mục mới chưa có trong bảng categories -> tự động đồng bộ lưu thêm")
+    void createProduct_WithNewCategory_ShouldSyncToCategoriesTable() {
+        ProductUpsertRequest request = ProductUpsertRequest.builder()
+                .name("Giấy in A4")
+                .category("Văn phòng phẩm")
+                .unit("Ram")
+                .stock(20)
+                .minStock(5)
+                .build();
+
+        when(categoryRepository.existsByNameIgnoreCase("Văn phòng phẩm")).thenReturn(false);
+        when(productRepository.save(any(Product.class))).thenAnswer(inv -> {
+            Product p = inv.getArgument(0);
+            p.setId(99);
+            return p;
+        });
+
+        productService.createProduct(request);
+
+        verify(categoryRepository).save(argThat(c -> "Văn phòng phẩm".equals(c.getName())));
+    }
+
+    @Test
+    @DisplayName("updateProduct: Danh mục đã tồn tại trong categories -> không lưu trùng")
+    void updateProduct_WithExistingCategory_ShouldNotDuplicateCategory() {
+        when(productRepository.findById(1)).thenReturn(Optional.of(sampleProduct));
+        when(stockTransactionRepository.existsByProductId(1)).thenReturn(false);
+        when(categoryRepository.existsByNameIgnoreCase("Điện tử")).thenReturn(true);
+
+        ProductUpsertRequest request = ProductUpsertRequest.builder()
+                .id(1)
+                .name("Laptop Dell XPS 15")
+                .category("Điện tử")
+                .unit("Cái")
+                .stock(50)
+                .minStock(10)
+                .build();
+
+        productService.updateProduct(1, request);
+
+        verify(categoryRepository, never()).save(any(Category.class));
     }
 }

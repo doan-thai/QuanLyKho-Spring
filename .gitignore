@@ -21,6 +21,8 @@ uploads/
 *.log
 .DS_Store
 
-
+# docs
 AUDIT_REPORT.md
-docs
+RULES.md
+PROGRESS.md
+docs/

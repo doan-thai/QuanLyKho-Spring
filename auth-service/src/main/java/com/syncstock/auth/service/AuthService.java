@@ -1,5 +1,8 @@
 package com.syncstock.auth.service;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Ticker;
 import com.syncstock.auth.dto.*;
 import com.syncstock.auth.entity.User;
 import com.syncstock.auth.repository.UserRepository;
@@ -16,13 +19,12 @@ import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
-import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
 @Slf4j
 @Service
@@ -32,34 +34,25 @@ public class AuthService {
     /** Thời gian tự động reset bộ đếm thất bại (15 phút). */
     static final long FAILED_LOGIN_RESET_MINUTES = 15;
 
-    /**
-     * Tracker lưu số lần đăng nhập sai và thời điểm sai gần nhất theo username.
-     * Sử dụng thay thế cho HttpSession để đảm bảo kiến trúc Stateless.
-     */
-    static class FailedLoginTracker {
-        int count;
-        Instant lastFailedAt;
+    /** Giới hạn số entry tối đa trong cache chống DoS bộ nhớ. */
+    static final long FAILED_LOGIN_MAX_ENTRIES = 10_000L;
 
-        FailedLoginTracker(int count, Instant lastFailedAt) {
-            this.count = count;
-            this.lastFailedAt = lastFailedAt;
-        }
-
-        /** Trả về true nếu cửa sổ 15 phút đã hết — đủ điều kiện reset. */
-        boolean isExpired() {
-            return lastFailedAt != null
-                    && Duration.between(lastFailedAt, Instant.now()).toMinutes() >= FAILED_LOGIN_RESET_MINUTES;
-        }
+    static Cache<String, Integer> buildFailedLoginCache(Ticker ticker) {
+        return Caffeine.newBuilder()
+                .ticker(ticker)
+                .expireAfterWrite(Duration.ofMinutes(FAILED_LOGIN_RESET_MINUTES))
+                .maximumSize(FAILED_LOGIN_MAX_ENTRIES)
+                .build();
     }
 
-    /** Lưu trạng thái đăng nhập thất bại theo username (thread-safe). */
-    private final ConcurrentHashMap<String, FailedLoginTracker> failedLoginStore = new ConcurrentHashMap<>();
+    /** Lưu trạng thái đăng nhập thất bại theo username (bounded + TTL 15 phút). */
+    private final Cache<String, Integer> failedLoginStore = buildFailedLoginCache(Ticker.systemTicker());
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtils jwtUtils;
 
-    @Transactional
+    @Transactional(isolation = Isolation.SERIALIZABLE)
     public RegisterResponse register(RegisterRequest request) {
         String username = request.getUsername().trim();
 
@@ -67,7 +60,7 @@ public class AuthService {
             throw new AppException(HttpStatus.BAD_REQUEST, "Tên đăng nhập đã tồn tại.");
         }
 
-        boolean hasAdmin = userRepository.existsByRole(SecurityConstants.ROLE_ADMIN);
+        boolean hasAdmin = !userRepository.findByRoleForUpdate(SecurityConstants.ROLE_ADMIN).isEmpty();
         String role;
 
         if (!hasAdmin) {
@@ -91,7 +84,7 @@ public class AuthService {
                 .isActive(true)
                 .build();
 
-        user = userRepository.save(user);
+        user = userRepository.saveAndFlush(user);
 
         UserResponse userResponse = new UserResponse(
                 user.getId(),
@@ -160,37 +153,26 @@ public class AuthService {
 
     /**
      * Tăng bộ đếm đăng nhập thất bại cho username.
-     * Nếu cửa sổ 15 phút đã hết thì reset về 1 trước khi tăng.
+     * Nếu cửa sổ 15 phút đã hết thì cache tự động expire và khởi tạo lại từ 1.
      *
      * @return số lần thất bại hiện tại (sau khi tăng)
      */
     int incrementFailedLoginCount(String username) {
-        FailedLoginTracker tracker = failedLoginStore.compute(username, (key, existing) -> {
-            if (existing == null || existing.isExpired()) {
-                return new FailedLoginTracker(1, Instant.now());
-            }
-            existing.count++;
-            existing.lastFailedAt = Instant.now();
-            return existing;
-        });
-        return tracker.count;
+        return failedLoginStore.asMap().merge(username, 1, Integer::sum);
     }
 
     /**
-     * Reset bộ đếm về 0 (xóa khỏi map) khi đăng nhập thành công.
+     * Reset bộ đếm về 0 (xóa khỏi cache) khi đăng nhập thành công.
      */
     void resetFailedLoginCount(String username) {
-        failedLoginStore.remove(username);
+        failedLoginStore.invalidate(username);
     }
 
     /**
      * Lấy số lần thất bại hiện tại (để test). Trả về 0 nếu chưa có hoặc đã hết hạn.
      */
     int getFailedLoginCount(String username) {
-        FailedLoginTracker tracker = failedLoginStore.get(username);
-        if (tracker == null || tracker.isExpired()) {
-            return 0;
-        }
-        return tracker.count;
+        Integer count = failedLoginStore.getIfPresent(username);
+        return count != null ? count : 0;
     }
 }

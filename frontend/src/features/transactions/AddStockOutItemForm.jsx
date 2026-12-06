@@ -1,6 +1,7 @@
-﻿import React, { useState, useMemo } from "react";
+import React, { useState, useMemo } from "react";
 import { Loader2, Search, PlusCircle } from "lucide-react";
 import { toast } from "sonner";
+import CurrencyInput, { parseVndInteger } from "../../components/ui/CurrencyInput";
 
 export default function AddStockOutItemForm({
   products = [],
@@ -11,7 +12,7 @@ export default function AddStockOutItemForm({
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [quantity, setQuantity] = useState("1");
-  const [exportPrice, setExportPrice] = useState("0");
+  const [exportPrice, setExportPrice] = useState(0);
 
   const filteredProducts = useMemo(() => {
     if (!Array.isArray(products)) return [];
@@ -28,11 +29,11 @@ export default function AddStockOutItemForm({
     if ((product.stock || 0) === 0) return;
     setSelectedProduct(product);
     setQuantity("1");
-    setExportPrice("0");
+    setExportPrice(0);
   };
 
   const parsedQty = Math.max(1, Number.parseInt(quantity, 10) || 1);
-  const parsedPrice = Math.max(0, Number.parseInt(exportPrice, 10) || 0);
+  const parsedPrice = parseVndInteger(exportPrice);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -50,6 +51,7 @@ export default function AddStockOutItemForm({
       sku: `SP-${selectedProduct.id}`,
       name: selectedProduct.name,
       category: selectedProduct.category,
+      unit: selectedProduct.unit || "",
       currentStock: selectedProduct.stock ?? 0,
       quantity: parsedQty,
       exportPrice: parsedPrice,
@@ -147,12 +149,10 @@ export default function AddStockOutItemForm({
               <label className="block text-xs font-semibold text-slate-600">
                 Đơn giá xuất (đ)
               </label>
-              <input
-                type="number"
-                min="0"
+              <CurrencyInput
                 value={exportPrice}
-                onChange={(e) => setExportPrice(e.target.value)}
-                className="w-full h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 outline-none focus:bg-white focus:border-blue-600"
+                onChange={(val) => setExportPrice(val)}
+                className="bg-slate-50 font-semibold text-right focus:bg-white"
               />
             </div>
             <div className="bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200 flex flex-col justify-center">

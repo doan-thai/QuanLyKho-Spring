@@ -13,8 +13,8 @@ import java.util.List;
 public interface StockTransactionRepository extends JpaRepository<StockTransaction, Integer> {
 
     @Query("SELECT new com.syncstock.inventory.dto.StockTransactionResponse(" +
-           "t.id, t.productId, p.name, t.quantity, t.unitPrice, t.supplierId, " +
-           "t.transactionType, t.transactionDate, t.note) " +
+           "t.id, t.productId, p.name, p.unit, t.quantity, t.unitPrice, t.supplierId, " +
+           "t.transactionType, t.transactionDate, t.note, t.createdById, t.createdBy) " +
            "FROM StockTransaction t LEFT JOIN Product p ON t.productId = p.id " +
            "ORDER BY t.transactionDate DESC")
     List<StockTransactionResponse> findTransactionHistory(Pageable pageable);

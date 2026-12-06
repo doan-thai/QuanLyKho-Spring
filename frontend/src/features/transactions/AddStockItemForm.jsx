@@ -1,5 +1,6 @@
-﻿import React, { useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Loader2, Search } from "lucide-react";
+import CurrencyInput, { parseVndInteger } from "../../components/ui/CurrencyInput";
 
 export default function AddStockItemForm({
   products = [],
@@ -10,7 +11,7 @@ export default function AddStockItemForm({
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [quantity, setQuantity] = useState("1");
-  const [importPrice, setImportPrice] = useState("0");
+  const [importPrice, setImportPrice] = useState(0);
 
   const filteredProducts = useMemo(() => {
     if (!Array.isArray(products)) return [];
@@ -27,13 +28,14 @@ export default function AddStockItemForm({
     if (!selectedProduct) return;
 
     const parsedQty = Math.max(1, Number.parseInt(quantity, 10) || 1);
-    const parsedPrice = Math.max(0, Number.parseInt(importPrice, 10) || 0);
+    const parsedPrice = parseVndInteger(importPrice);
 
     onAdd({
       productId: selectedProduct.id,
       sku: `SP-${selectedProduct.id}`,
       name: selectedProduct.name,
       category: selectedProduct.category,
+      unit: selectedProduct.unit || "",
       quantity: parsedQty,
       importPrice: parsedPrice,
     });
@@ -115,12 +117,10 @@ export default function AddStockItemForm({
             <label className="block text-xs font-semibold text-slate-600">
               Đơn giá nhập (đ)
             </label>
-            <input
-              type="number"
-              min="0"
+            <CurrencyInput
               value={importPrice}
-              onChange={(e) => setImportPrice(e.target.value)}
-              className="w-full h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 outline-none focus:bg-white focus:border-blue-600"
+              onChange={(val) => setImportPrice(val)}
+              className="bg-slate-50 font-semibold text-right focus:bg-white"
             />
           </div>
         </div>

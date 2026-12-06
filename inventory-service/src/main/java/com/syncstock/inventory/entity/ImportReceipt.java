@@ -38,4 +38,10 @@ public class ImportReceipt {
 
     @Column(name = "import_date", nullable = false)
     private LocalDateTime importDate;
+
+    @Column(name = "created_by_id")
+    private Integer createdById;
+
+    @Column(name = "created_by", length = 50)
+    private String createdBy;
 }
